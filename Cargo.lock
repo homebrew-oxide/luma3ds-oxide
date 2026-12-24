@@ -189,6 +189,8 @@ name = "luma-arm9-hw"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "bytemuck",
+ "luma-abi",
  "luma-mmio",
 ]
 

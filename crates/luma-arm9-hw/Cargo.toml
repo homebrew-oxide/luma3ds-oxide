@@ -9,7 +9,11 @@ publish = false
 
 [dependencies]
 bitflags.workspace = true
+luma-abi.workspace = true
 luma-mmio.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
 
 [lints]
 workspace = true

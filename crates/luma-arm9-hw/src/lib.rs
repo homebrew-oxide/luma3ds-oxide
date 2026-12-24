@@ -7,6 +7,7 @@
 #![no_std]
 
 pub mod cache;
+pub mod exceptions;
 pub mod i2c;
 pub mod input;
 pub mod power;
