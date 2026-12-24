@@ -2,6 +2,8 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! Memory of the debugged process and of the system.
 
+use core::ops::{Range, RangeInclusive};
+
 use crate::Errno;
 use crate::context::Session;
 use crate::packet::{CONTENT_SIZE, Reply};
@@ -19,7 +21,7 @@ fn in_page(address: u32, len: usize) -> usize {
 }
 
 /// A range that is read from the start to the first page that is not there.
-fn pages(address: u32, len: usize) -> impl Iterator<Item = (u32, core::ops::Range<usize>)> {
+fn pages(address: u32, len: usize) -> impl Iterator<Item = (u32, Range<usize>)> {
     let mut start = 0;
     core::iter::from_fn(move || {
         let page = address.wrapping_add(start as u32);
@@ -162,7 +164,7 @@ impl<P: Platform> Session<'_, P> {
     #[inline(never)]
     fn search(&self, address: u32, len: u32, pattern: &[u8]) -> Option<u32> {
         /// Registers of the hardware, which can change when they are read.
-        const IO: core::ops::RangeInclusive<u32> = 0x1000_0000..=0x1800_0000;
+        const IO: RangeInclusive<u32> = 0x1000_0000..=0x1800_0000;
 
         let is_searched = address < self.platform.process_address_limit()
             || self
@@ -170,33 +172,48 @@ impl<P: Platform> Session<'_, P> {
                 .physical_address(address)
                 .is_some_and(|address| !IO.contains(&address));
         let end = address.wrapping_add(len);
-        let mut buffer = [0; 2 * PAGE];
-        let mut start = address;
-        while start < end {
-            let page = start & !(PAGE as u32 - 1);
-            let read = |page, buffer: &mut [u8]| is_searched && self.read_page(page, buffer);
-            let (first, second) = buffer.split_at_mut(PAGE);
-            let size = if !read(page, first) {
-                0
-            } else if !read(page.wrapping_add(PAGE as u32), second) {
-                PAGE
-            } else {
-                2 * PAGE
-            };
-            let offset = (start - page) as usize;
-            let found = buffer[..size]
-                .get(offset..)
-                .and_then(|memory| find(memory, pattern));
-            if let Some(index) = found {
-                return Some(start.wrapping_add(index as u32));
-            }
-            start = page.checked_add(PAGE as u32)?;
+        if !is_searched || address >= end {
+            return None;
         }
-        None
+        search_pages(address..end, pattern, |page, buffer| {
+            self.read_page(page, buffer)
+        })
     }
 }
 
-/// Splits `address,length:data`.
+/// The original looks at two pages at a time. This finds the same places with less memory: one page
+/// and what a match that starts there still needs of the next one.
+fn search_pages(
+    range: Range<u32>,
+    pattern: &[u8],
+    read: impl Fn(u32, &mut [u8]) -> bool,
+) -> Option<u32> {
+    let mut buffer = [0; PAGE + CONTENT_SIZE];
+    let mut start = range.start;
+    let mut is_behind = false;
+    loop {
+        let page = start & !(PAGE as u32 - 1);
+        let (first, next) = buffer.split_at_mut(PAGE);
+        let next = &mut next[..pattern.len() - 1];
+        let is_readable = read(page, first);
+        if is_readable {
+            let has_next = !is_behind && read(page.wrapping_add(PAGE as u32), next);
+            let size = PAGE + if has_next { next.len() } else { 0 };
+            if let Some(index) = find(&buffer[(start - page) as usize..size], pattern) {
+                return Some(start.wrapping_add(index as u32));
+            }
+        }
+        start = page.checked_add(PAGE as u32)?;
+        if start >= range.end {
+            // Matches that are entirely on the page after the last one count as well.
+            if is_behind || !is_readable {
+                return None;
+            }
+            is_behind = true;
+        }
+    }
+}
+
 fn parse_memory(request: Request<'_>) -> Result<(u32, u32, Request<'_>), Errno> {
     let ([address, len], rest) = request.hex(b",:")?;
     if rest.at(0) != b':' {
@@ -225,6 +242,8 @@ fn find(memory: &[u8], pattern: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
 
     #[test]
@@ -234,6 +253,33 @@ mod tests {
         assert_eq!(find(b"aaaa", b"a"), Some(0));
         assert_eq!(find(b"abc", b"abcd"), None);
         assert_eq!(find(b"abcde", b"f"), None);
+    }
+
+    #[test]
+    fn searches_pages() {
+        let mut memory = std::vec![0; 4 * PAGE];
+        memory[PAGE - 1..][..3].copy_from_slice(b"abc");
+        memory[3 * PAGE - 3..].copy_from_slice(&std::vec![7; PAGE + 3]);
+        let search = |range: Range<u32>, pattern: &[u8], missing: u32| {
+            search_pages(range, pattern, |page, buffer| {
+                let start = page as usize;
+                let part = memory.get(start..start + buffer.len());
+                part.filter(|_| page != missing)
+                    .map(|part| buffer.copy_from_slice(part))
+                    .is_some()
+            })
+        };
+        const NONE: u32 = 1;
+        assert_eq!(search(0..1, b"abc", NONE), Some(0xfff));
+        assert_eq!(search(0..1, b"abc", 0x1000), None);
+        assert_eq!(search(0..1, b"bc", NONE), Some(0x1000));
+        assert_eq!(search(0..1, b"bc", 0), None);
+        assert_eq!(search(0..1, b"\x07", NONE), None);
+        // Only the last of these pages may have a match that goes on behind it.
+        assert_eq!(search(0..0x1001, b"\x07\x07\x07", NONE), Some(0x2ffd));
+        assert_eq!(search(0..0x1001, b"\x07\x07\x07\x07", NONE), None);
+        assert_eq!(search(0..0x2001, b"\x07\x07\x07\x07", NONE), Some(0x2ffd));
+        assert_eq!(search(0x3ffe..0x3fff, b"\x07\x07\x07", NONE), None);
     }
 
     #[test]
