@@ -99,6 +99,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luma-boot"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "luma-abi",
+ "luma-arm9-hw",
+ "luma-config",
+]
+
+[[package]]
 name = "luma-cheats"
 version = "0.1.0"
 

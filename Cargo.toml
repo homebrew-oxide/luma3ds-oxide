@@ -19,6 +19,7 @@ ctru-sys = { path = "../libctru-oxide/crates/ctru-sys" }
 ctru-util = { path = "../libctru-oxide/crates/ctru-util" }
 luma-abi = { path = "crates/luma-abi" }
 luma-arm9-hw = { path = "crates/luma-arm9-hw" }
+luma-boot = { path = "crates/luma-boot" }
 luma-cheats = { path = "crates/luma-cheats" }
 luma-config = { path = "crates/luma-config" }
 luma-crypto = { path = "crates/luma-crypto" }

@@ -1,0 +1,17 @@
+[package]
+name = "luma-boot"
+description = "Decisions of the first stage: how it was started and what it starts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bytemuck.workspace = true
+luma-abi.workspace = true
+luma-arm9-hw.workspace = true
+luma-config.workspace = true
+
+[lints]
+workspace = true
