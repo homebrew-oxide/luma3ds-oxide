@@ -57,6 +57,18 @@ fn start() -> (Console, Host) {
     (console, host)
 }
 
+#[test]
+fn the_network_may_need_a_moment() {
+    let console = session::console();
+    console.lock().refused_sockets = 14;
+    let host = Host::start(&console);
+    let client = console.connect(4000);
+    console.settle();
+    assert_eq!(ask(&client, "!"), "OK");
+    drop(client);
+    host.stop();
+}
+
 /// A client that debugs the first process.
 fn attached(console: &Console, host: &Host) -> Client {
     host.server.select(console, 1);

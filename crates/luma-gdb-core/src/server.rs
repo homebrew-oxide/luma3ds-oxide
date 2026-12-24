@@ -290,7 +290,7 @@ impl<P: Platform> Server<P> {
         let mut retries = 14;
         loop {
             match platform.create_socket() {
-                Err(SocketError::Call) if retries != 0 => retries -= 1,
+                Err(_) if retries != 0 => retries -= 1,
                 result => return result.map_err(ResultCode::from),
             }
             if self.should_exit_within(platform, Duration::from_millis(100)) {

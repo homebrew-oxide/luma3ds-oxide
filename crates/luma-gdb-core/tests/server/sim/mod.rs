@@ -84,8 +84,8 @@ pub struct State {
     pub files: BTreeMap<String, Vec<u8>>,
     pub debugs_next_application: bool,
     pub waiting_application: Option<u32>,
-    /// Lets all calls with sockets fail.
-    pub network_error: Option<SocketError>,
+    /// How often the service still refuses to create a socket.
+    pub refused_sockets: u32,
     pub flushes: usize,
     blocked: HashMap<ThreadId, Wait>,
     threads: usize,
@@ -623,8 +623,9 @@ impl Platform for Console {
 
     fn create_socket(&self) -> SocketResult<u32> {
         self.change(|state| {
-            if let Some(error) = state.network_error {
-                return Err(error);
+            if let Some(left) = state.refused_sockets.checked_sub(1) {
+                state.refused_sockets = left;
+                return Err(SocketError::Service(NOT_AUTHORIZED));
             }
             let id = state.new_id();
             state.sockets.insert(id, Socket::New);
@@ -647,9 +648,6 @@ impl Platform for Console {
     }
 
     fn poll(&self, sockets: &[Option<u32>], timeout: Duration) -> SocketResult<Ready> {
-        if let Some(error) = self.lock().network_error {
-            return Err(error);
-        }
         let ids: Vec<u32> = sockets.iter().flatten().copied().collect();
         let wait = Wait::Sockets(ids.clone());
         let status = self.block(&wait, Some(timeout), |state| {
