@@ -23,29 +23,38 @@ pub fn decompress(image: &mut [u8], size: usize) -> Option<usize> {
     let end = size.checked_sub((sizes >> 24) as usize)?;
     let expanded_size = size.checked_add(growth as usize)?;
 
-    // Both sides are parts of the image, and both go down from their ends.
+    // Both are parts of the image that get shorter at their ends.
     let image = Cell::from_mut(image).as_slice_of_cells();
-    let mut input = image[..end].iter();
-    let mut output = image.get(..expanded_size)?.iter();
+    let mut input = &image[..end];
+    let mut output = image.get(..expanded_size)?;
     while input.len() > start {
-        let mut flags = input.next_back()?.get();
-        for _ in 0..8 {
-            if flags & 0x80 == 0 {
-                output.next_back()?.set(input.next_back()?.get());
+        let (flags, rest) = input.split_last()?;
+        input = rest;
+        // The bit after the eight flags is the last one.
+        let mut flags = u32::from(flags.get()) << 24 | 1 << 23;
+        loop {
+            if flags >> 31 == 0 {
+                let (byte, rest) = input.split_last()?;
+                input = rest;
+                let (target, rest) = output.split_last()?;
+                output = rest;
+                target.set(byte.get());
             } else {
-                let run = [input.next_back()?.get(), input.next_back()?.get()];
-                let run = u16::from_be_bytes(run);
+                let (rest, [low, high]) = input.split_last_chunk()?;
+                input = rest;
+                let run = u16::from_le_bytes([low.get(), high.get()]);
                 let length = usize::from(run >> 12) + MIN_RUN;
                 let distance = usize::from(run & 0xFFF) + MIN_RUN;
                 let rest = output.len().checked_sub(length)?;
-                let window = image.get(rest..output.len() + distance)?;
+                // With this length the compiler sees that both parts below are inside.
+                let window = image.get(rest..)?.get(..length + distance)?;
+                output = &image[..rest];
                 for (target, source) in window[..length].iter().zip(&window[distance..]).rev() {
                     target.set(source.get());
                 }
-                output = image[..rest].iter();
             }
             flags <<= 1;
-            if input.len() <= start {
+            if flags == 1 << 31 || input.len() <= start {
                 break;
             }
         }
