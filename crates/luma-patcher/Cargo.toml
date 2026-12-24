@@ -3,11 +3,19 @@ name = "luma-patcher"
 description = "Code patches, IPS and BPS, 3DSX and locale files for loaded titles"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT AND GPL-3.0-or-later"
 repository.workspace = true
 publish = false
 
 [dependencies]
+bytemuck.workspace = true
+ctru-ipc.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
+ctru-util.workspace = true
+luma-abi.workspace = true
+luma-config.workspace = true
+luma-headers.workspace = true
 
 [lints]
 workspace = true

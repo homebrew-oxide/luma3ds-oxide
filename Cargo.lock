@@ -340,6 +340,16 @@ dependencies = [
 [[package]]
 name = "luma-patcher"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "ctru-ipc",
+ "ctru-services",
+ "ctru-sys",
+ "ctru-util",
+ "luma-abi",
+ "luma-config",
+ "luma-headers",
+]
 
 [[package]]
 name = "luma-patches"
