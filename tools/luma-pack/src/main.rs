@@ -2,17 +2,21 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! Builds the programs and packs them into `boot.firm`.
 //!
-//! The only argument is the path of the file, `boot.firm` in the current folder without one.
+//! ```text
+//! luma-pack [output]                          boot.firm in the current folder without an output
+//! luma-pack keys --from <Luma3DS> <output>    Make the file for LUMA_KEYS from the source code
+//! ```
 
 #![forbid(unsafe_code)]
 
 mod check;
+mod keys;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
-use firmtool::{Builder, CopyMethod, Keys, Kind, keys};
+use firmtool::{Builder, CopyMethod, Keys, Kind};
 use makerom::code::{Layout, Source};
 use makerom::{KeySet, Rsf, ncch};
 
@@ -24,7 +28,18 @@ const MODULES: [&str; 5] = ["loader", "sm", "pm", "pxi", "rosalina"];
 const MODULES_ADDRESS: u32 = 0x1818_0000;
 
 fn main() -> ExitCode {
-    match run() {
+    let arguments: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
+    let result = match arguments.as_slice() {
+        [command, from, source, output] if command == "keys" && from == "--from" => {
+            write_keys(source, output)
+        }
+        [] => pack("boot.firm".as_ref()),
+        [output] if output != "keys" => pack(output),
+        _ => {
+            Err("usage: luma-pack [output]\n       luma-pack keys --from <Luma3DS> <output>".into())
+        }
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -33,10 +48,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<()> {
-    let output = env::args_os()
-        .nth(1)
-        .map_or("boot.firm".into(), PathBuf::from);
+fn write_keys(source: &Path, output: &Path) -> Result<()> {
+    let text = String::from_utf8(read(&source.join(keys::SOURCE))?)?;
+    write(output, keys::collect(&text)?.as_bytes())
+}
+
+fn pack(output: &Path) -> Result<()> {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     for programs in ["arm9", "arm11", "k11", "sysmodules"] {
         build(root, programs)?;
@@ -65,14 +82,32 @@ fn run() -> Result<()> {
         .elf_section(&arm9, CopyMethod::Ndma)?
         .elf_section(&k11_extension, CopyMethod::Xdma)?;
     // Loaders for homebrew do not check the signature.
-    if let Some(path) = keys::default_path().filter(|path| path.exists()) {
+    if let Some(path) = firmtool::keys::default_path().filter(|path| path.exists()) {
         let keys = Keys::parse(&String::from_utf8_lossy(&read(&path)?))?;
         firm.signature(*keys.signature(Kind::NandRetail)?);
     }
     let firm = firm.build()?.to_bytes();
-    fs::write(&output, &firm).map_err(|error| format!("{}: {error}", output.display()))?;
+    write(output, &firm)?;
     println!("{}: {} bytes", output.display(), firm.len());
+
+    let file = env::var_os("LUMA_KEYS")
+        .map(|path| read(Path::new(&path)))
+        .transpose()?;
+    let file = file.as_deref().map(String::from_utf8_lossy);
+    let missing = keys::missing_functions(file.as_deref());
+    if !missing.is_empty() {
+        println!(
+            "LUMA_KEYS has not all keys, so these do not work and show an error on the console:"
+        );
+        for function in missing {
+            println!("  {function}");
+        }
+    }
     Ok(())
+}
+
+fn write(path: &Path, content: &[u8]) -> Result<()> {
+    fs::write(path, content).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {

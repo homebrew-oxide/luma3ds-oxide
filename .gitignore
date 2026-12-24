@@ -4,3 +4,4 @@
 *.firm
 *.cxi
 .DS_Store
+*-keys.txt

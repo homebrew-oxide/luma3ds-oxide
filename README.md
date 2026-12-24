@@ -34,8 +34,26 @@ Environment variables change what a build does:
 | `HBLDR_DEFAULT_3DSX_TID` | Set the title that starts the homebrew launcher, as 16 hexadecimal digits |
 | `HBLDR_DEFAULT_3DSX_TITLE_NAME` | Set the name of that title in the Rosalina menu |
 | `BUILD_FOR_EXPLOIT_DEV=1` | Pack no system module but Loader, for work on exploits |
+| `LUMA_KEYS` | Build with [keys](#keys), as the absolute path of a file |
 
 `boot.firm` has no signature, and loaders for homebrew do not check it. `cargo pack` adds one if the [key file of firmtool](https://github.com/homebrew-oxide/firmtool-oxide#readme) exists.
+
+## Keys
+
+The repository has no keys. An Old 3DS that starts with boot9strap needs none. Everything else in this table shows an error on the console if its keys were missing in the build:
+
+| Function | Keys |
+| --- | --- |
+| Firmware of the New 3DS | `secret_key_1_*` and `secret_key_2_*` |
+| Encrypted firmware files on the SD card | `common_key_y_1` |
+| Start by the boot ROM, from FIRM0, FIRM1 or a flashcart | All but `common_key_y_1` |
+
+The source code of Luma3DS has all of them. Make a file from it, and keep that file out of every repository:
+
+```sh
+cargo pack keys --from ../Luma3DS luma-keys.txt    # Read the keys from a clone of Luma3DS
+LUMA_KEYS=$PWD/luma-keys.txt cargo pack            # Build with them
+```
 
 ## License
 
