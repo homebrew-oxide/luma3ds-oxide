@@ -7,7 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-[dependencies]
+[target.'cfg(target_os = "none")'.dependencies]
+luma-abi.workspace = true
+luma-arm9-hw.workspace = true
+luma-boot.workspace = true
 
 [lints]
 workspace = true

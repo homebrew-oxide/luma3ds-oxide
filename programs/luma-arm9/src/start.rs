@@ -2,7 +2,9 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! Entry point of the first stage.
 
-use core::ffi::{c_char, c_int};
+use core::ptr;
+
+use luma_boot::{BootRomStatus, InvalidLoader, Launch, Loader};
 
 core::arch::global_asm!(
     ".section .text.start, \"ax\", %progbits",
@@ -95,6 +97,78 @@ core::arch::global_asm!(
 );
 
 /// Gets the arguments of the loader and a number that says which kind of loader it was.
-extern "C" fn main(_argc: c_int, _argv: *const *const c_char, _magic: u32) -> ! {
-    loop {}
+extern "C" fn main(argument_count: i32, arguments: *const *const u8, magic: u32) -> ! {
+    // SAFETY: the loader keeps its promises about the arguments that come with the magic number.
+    let launch = unsafe { read_arguments(argument_count, arguments, magic) };
+    // The arguments may be in the ITCM, so this comes after them.
+    //
+    // SAFETY: nothing uses the ITCM yet.
+    unsafe { load_itcm() };
+    crate::run(launch)
+}
+
+/// # Safety
+///
+/// The arguments must be those that [`Loader::detect`] expects with `magic`.
+unsafe fn read_arguments(
+    argument_count: i32,
+    arguments: *const *const u8,
+    magic: u32,
+) -> Result<Launch, InvalidLoader> {
+    // SAFETY: registers of the boot ROM in the AXI WRAM, which nothing has overwritten yet.
+    let status = unsafe {
+        BootRomStatus {
+            media: ptr::with_exposed_provenance::<[u8; 4]>(BootRomStatus::MEDIA_ADDRESS)
+                .read_volatile(),
+            partitions: ptr::with_exposed_provenance::<[u32; 2]>(BootRomStatus::PARTITIONS_ADDRESS)
+                .read_volatile(),
+        }
+    };
+    // SAFETY: the caller promises that the loader passed what belongs to `magic`.
+    unsafe {
+        Ok(match Loader::detect(argument_count, magic)? {
+            Loader::Payload => Launch::from_payload_loader(until_zero(*arguments), &status),
+            Loader::Firmware => {
+                let title = (*arguments.add(1)).cast::<[u16; 8]>().read_unaligned();
+                let title = title.map(|unit| unit as u8);
+                Launch::from_firmware(until_zero((*arguments).cast()), title)
+            }
+            Loader::BootRom => Launch::from_boot_rom(&status),
+        })
+    }
+}
+
+/// # Safety
+///
+/// Everything from `start` up to the first zero must be readable.
+unsafe fn until_zero<T: Copy + Default + PartialEq>(start: *const T) -> impl Iterator<Item = T> {
+    (0..)
+        // SAFETY: forwarded to the caller. The iterator ends at the zero.
+        .map(move |index| unsafe { start.add(index).read() })
+        .take_while(|value| *value != T::default())
+}
+
+/// Fills the ITCM from its image and zeroes the rest.
+///
+/// # Safety
+///
+/// No code or data in the ITCM may be in use.
+unsafe fn load_itcm() {
+    unsafe extern "C" {
+        #[link_name = "__itcm_start__"]
+        static mut START: u32;
+        #[link_name = "__itcm_lma__"]
+        static IMAGE: u32;
+        #[link_name = "__itcm_bss_start__"]
+        static mut BSS_START: u32;
+        #[link_name = "__itcm_end__"]
+        static mut END: u32;
+    }
+    let (start, bss_start, end) = (&raw mut START, &raw mut BSS_START, &raw mut END);
+    let words = |start: *mut u32, end: *mut u32| (end.addr() - start.addr()) / 4;
+    // SAFETY: the linker script puts the symbols at the borders of the image and of the ITCM.
+    unsafe {
+        ptr::copy_nonoverlapping(&raw const IMAGE, start, words(start, bss_start));
+        ptr::write_bytes(bss_start, 0, words(bss_start, end));
+    }
 }

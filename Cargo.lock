@@ -183,6 +183,11 @@ dependencies = [
 [[package]]
 name = "luma-arm9"
 version = "0.1.0"
+dependencies = [
+ "luma-abi",
+ "luma-arm9-hw",
+ "luma-boot",
+]
 
 [[package]]
 name = "luma-arm9-hw"

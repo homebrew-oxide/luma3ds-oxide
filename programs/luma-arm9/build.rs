@@ -5,5 +5,7 @@ fn main() {
         let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
         println!("cargo::rustc-link-arg-bins=-T{dir}/arm9.ld");
         println!("cargo::rustc-link-arg-bins=--nmagic");
+        // Tells the packing tool what the code in the ITCM refers to.
+        println!("cargo::rustc-link-arg-bins=--emit-relocs");
     }
 }

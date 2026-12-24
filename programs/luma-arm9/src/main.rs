@@ -6,6 +6,16 @@
 mod start;
 
 #[cfg(target_os = "none")]
+fn run(launch: Result<luma_boot::Launch, luma_boot::InvalidLoader>) -> ! {
+    luma_arm9_hw::timer::start();
+    luma_arm9_hw::i2c::init();
+    if launch.is_ok() {
+        luma_arm9_hw::exceptions::install();
+    }
+    luma_arm9_hw::power::off()
+}
+
+#[cfg(target_os = "none")]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     loop {}
