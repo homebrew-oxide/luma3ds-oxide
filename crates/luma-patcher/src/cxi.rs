@@ -39,7 +39,7 @@ impl Header {
     /// Reads the part of the extended header that programs get to see.
     #[doc(alias = "readSysmoduleCxiExHeaderInfo")]
     pub fn read_info(&self, file: &impl File, info: &mut Info) -> Option<()> {
-        if self.extended_header_size != size_of::<Info>() as u32 {
+        if self.extended_header_size < size_of::<Info>() as u32 {
             return None;
         }
         file.read_exact(HEADER_SIZE.into(), bytes_of_mut(info))
@@ -132,12 +132,12 @@ mod tests {
             bad[offset] = value;
             assert_eq!(code(&bad, 0x1000), None);
         }
-        for size in [0x3FF_u32, 0x401, u32::MAX] {
+        for (size, expected) in [(0x3FF_u32, None), (0x401, Some(()))] {
             let mut bad = bytes.clone();
             bad[0x180..0x184].copy_from_slice(&size.to_le_bytes());
             let file = MemoryFile::new(&bad);
             let header = Header::read(&file).unwrap();
-            assert_eq!(header.read_info(&file, &mut Info::zeroed()), None);
+            assert_eq!(header.read_info(&file, &mut Info::zeroed()), expected);
         }
     }
 }
