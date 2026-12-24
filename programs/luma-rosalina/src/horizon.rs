@@ -6,8 +6,8 @@ use ctru_services::ptmsysm::{NotificationId, PtmSysm};
 use ctru_sys::svc;
 use luma_menu::menu::{self, Item, Main, Menu};
 use luma_menu::{
-    about, config_file, filters, input, input_redirection, miscellaneous, network, new_3ds, power,
-    process_list, screenshot, settings, sleep, system, system_config, tasks,
+    about, config_file, error_display, filters, input, input_redirection, miscellaneous, network,
+    new_3ds, power, process_list, screenshot, settings, sleep, system, system_config, tasks,
 };
 use luma_module::require;
 use luma_module::services::{self, Handler, Message, TERMINATE};
@@ -64,6 +64,7 @@ pub fn main() {
         each_round: luma_cheats::menu::apply,
     });
     tasks::start();
+    error_display::start();
 
     require(services::serve(
         &system.srv,
@@ -74,6 +75,7 @@ pub fn main() {
     ));
     tasks::stop();
     menu::join();
+    error_display::join();
 }
 
 struct Rosalina;

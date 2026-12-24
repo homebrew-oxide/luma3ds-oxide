@@ -45,3 +45,16 @@ credits 400 | 6ad58dc5 6ad58dc5 3728bc84 3728bc84
 system_info 400 | 6ad58dc5 326be609 326be609
 saved 400 | 6ad58dc5 6ad58dc5 32cd7e03 32cd7e03
 not_saved 400 | 6ad58dc5 6ad58dc5 3cc26909 3cc26909
+error_generic 1 | 6ad58dc5 6ad58dc5 e82be768
+error_no_process 1 | 6ad58dc5 6ad58dc5 9558e0c0
+error_nand 1 | 6ad58dc5 6ad58dc5 63268041
+error_card 1 | 6ad58dc5 6ad58dc5 7578fbbb
+error_sd 1 | 6ad58dc5 6ad58dc5 2a390d3b
+error_prefetch 1 | 6ad58dc5 6ad58dc5 c1a22762
+error_data 1 | 6ad58dc5 6ad58dc5 a2080792
+error_undefined 1 | 6ad58dc5 6ad58dc5 81b66524
+error_vfp 1 | 6ad58dc5 6ad58dc5 08ed1a6b
+error_exception 1 | 6ad58dc5 6ad58dc5 0995e21d
+error_failure 1 | 6ad58dc5 6ad58dc5 0b63408f
+error_log 1 | 6ad58dc5 6ad58dc5 97704ed6
+error_invalid 1 | 6ad58dc5 6ad58dc5 2d9c7e6d

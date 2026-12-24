@@ -73,7 +73,7 @@ pub fn serve(
 ) -> Result {
     let mut handles = Handles::new(services);
     let mut system = Module {
-        srv,
+        srv: Some(srv),
         receive_buffer,
     };
     let result = start(srv, services, notifications, &mut handles)
@@ -84,6 +84,36 @@ pub fn serve(
         let _ = svc::close_handle(handle);
     }
     stop(srv, services, notifications);
+    result
+}
+
+/// Handles the requests to a port that one program can use at a time, until `stop` is signaled.
+///
+/// `receive_buffer` is like in [`serve`].
+pub fn serve_port(
+    port: &'static CStr,
+    stop: RawHandle,
+    receive_buffer: &'static mut [u8],
+    handler: &mut impl Handler,
+) -> Result {
+    let service = Service {
+        name: port,
+        max_sessions: 1,
+        is_port: true,
+    };
+    let mut handles = Handles::new(&[service]);
+    let mut system = Module {
+        srv: None,
+        receive_buffer,
+    };
+    handles.push(stop, 0);
+    handles.push(svc::create_port(Some(port), 1)?.0.into_raw(), 0);
+    let result = handles.run(&mut system, &[], handler);
+
+    // The first one belongs to the caller.
+    for &handle in &handles.all()[1..] {
+        let _ = svc::close_handle(handle);
+    }
     result
 }
 
@@ -152,7 +182,8 @@ trait System {
 }
 
 struct Module<'a> {
-    srv: &'a Srv<Horizon>,
+    /// `None` without notifications. Then the first handle asks to stop.
+    srv: Option<&'a Srv<Horizon>>,
     receive_buffer: &'static mut [u8],
 }
 
@@ -185,7 +216,7 @@ impl System for Module<'_> {
 
     #[inline(never)]
     fn notification(&mut self) -> Result<u32> {
-        self.srv.receive_notification()
+        self.srv.map_or(Ok(TERMINATE), Srv::receive_notification)
     }
 
     fn accept(&mut self, port: RawHandle) -> Result<RawHandle> {

@@ -10,6 +10,7 @@ pub mod canvas;
 mod clock;
 pub mod config_file;
 pub mod display;
+pub mod error_display;
 pub mod files;
 pub mod filters;
 mod font;

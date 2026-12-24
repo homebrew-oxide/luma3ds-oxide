@@ -75,7 +75,9 @@ impl LumaFile {
         Self::open_from(archive, path, OpenFlags::CREATE | OpenFlags::WRITE)
     }
 
+    // The stack of a thread may have room for only one request at a time.
     #[doc(alias = "IFile_GetSize")]
+    #[inline(never)]
     pub fn size(&self) -> Result<u64> {
         self.file.size()
     }
