@@ -94,6 +94,7 @@ dependencies = [
 [[package]]
 name = "ctru-ipc"
 version = "0.1.0"
+source = "git+https://github.com/homebrew-oxide/libctru-oxide#008667fda463cb46618a0d3e32449e139e7468fe"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -102,6 +103,7 @@ dependencies = [
 [[package]]
 name = "ctru-services"
 version = "0.1.0"
+source = "git+https://github.com/homebrew-oxide/libctru-oxide#008667fda463cb46618a0d3e32449e139e7468fe"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -112,6 +114,7 @@ dependencies = [
 [[package]]
 name = "ctru-sys"
 version = "0.1.0"
+source = "git+https://github.com/homebrew-oxide/libctru-oxide#008667fda463cb46618a0d3e32449e139e7468fe"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -123,6 +126,7 @@ dependencies = [
 [[package]]
 name = "ctru-util"
 version = "0.1.0"
+source = "git+https://github.com/homebrew-oxide/libctru-oxide#008667fda463cb46618a0d3e32449e139e7468fe"
 
 [[package]]
 name = "digest"

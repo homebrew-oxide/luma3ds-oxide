@@ -14,10 +14,10 @@ repository = "https://github.com/homebrew-oxide/luma3ds-oxide"
 [workspace.dependencies]
 bitflags = { version = "2.9", features = ["bytemuck"] }
 bytemuck = { version = "1.23", features = ["derive", "min_const_generics"] }
-ctru-ipc = { path = "../libctru-oxide/crates/ctru-ipc" }
-ctru-services = { path = "../libctru-oxide/crates/ctru-services" }
-ctru-sys = { path = "../libctru-oxide/crates/ctru-sys" }
-ctru-util = { path = "../libctru-oxide/crates/ctru-util" }
+ctru-ipc = { git = "https://github.com/homebrew-oxide/libctru-oxide" }
+ctru-services = { git = "https://github.com/homebrew-oxide/libctru-oxide" }
+ctru-sys = { git = "https://github.com/homebrew-oxide/libctru-oxide" }
+ctru-util = { git = "https://github.com/homebrew-oxide/libctru-oxide" }
 libm = "0.2.16"
 luma-abi = { path = "crates/luma-abi" }
 luma-arm9-hw = { path = "crates/luma-arm9-hw" }

@@ -1,4 +1,4 @@
-# A workspace of its own, so that only packing needs the repositories of the two libraries.
+# A workspace of its own, so that only packing needs the two libraries.
 [workspace]
 
 [package]
@@ -11,7 +11,7 @@ repository = "https://github.com/homebrew-oxide/luma3ds-oxide"
 publish = false
 
 [dependencies]
-firmtool = { path = "../../../firmtool-oxide/crates/firmtool" }
-makerom = { path = "../../../project-ctr-oxide/crates/makerom" }
+firmtool = { git = "https://github.com/homebrew-oxide/firmtool-oxide" }
+makerom = { git = "https://github.com/homebrew-oxide/project-ctr-oxide" }
 object = { version = "0.40", default-features = false, features = ["elf", "read_core", "std"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

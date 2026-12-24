@@ -141,6 +141,7 @@ dependencies = [
 [[package]]
 name = "ctr-formats"
 version = "0.1.0"
+source = "git+https://github.com/homebrew-oxide/project-ctr-oxide#67f9cdc4f138df0603c73982040ddc85dd600293"
 dependencies = [
  "aes",
  "cbc",
@@ -169,6 +170,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "firmtool"
 version = "0.1.0"
+source = "git+https://github.com/homebrew-oxide/firmtool-oxide#002cdad61698ebec95fbc244c0bf719a4a533840"
 dependencies = [
  "aes",
  "cbc",
@@ -268,6 +270,7 @@ dependencies = [
 [[package]]
 name = "makerom"
 version = "0.1.0"
+source = "git+https://github.com/homebrew-oxide/project-ctr-oxide#67f9cdc4f138df0603c73982040ddc85dd600293"
 dependencies = [
  "ctr-formats",
  "getrandom",
