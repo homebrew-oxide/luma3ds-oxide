@@ -1,0 +1,16 @@
+[package]
+name = "luma-abi"
+description = "What the parts of Luma3DS hand to each other"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bitflags.workspace = true
+bytemuck.workspace = true
+luma-config.workspace = true
+
+[lints]
+workspace = true
