@@ -15,13 +15,20 @@ pub(crate) enum Owner {
     Client(usize),
 }
 
+/// With these numbers a server without clients is all zero, see [`crate::context::LastEvent`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wish {
+    Stay = 1,
+    /// The user wants the connection to end.
+    Close = 2,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Client<S> {
     pub socket: S,
     /// Index of the context.
     pub context: usize,
-    /// The user wants the connection to end.
-    pub should_close: bool,
+    pub wish: Wish,
 }
 
 #[doc(alias = "sock_server")]

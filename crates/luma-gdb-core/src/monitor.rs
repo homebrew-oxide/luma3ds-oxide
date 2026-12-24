@@ -58,6 +58,8 @@ impl<P: Platform> Server<P> {
         }
         self.is_monitored.store(false, SeqCst);
         platform.signal(&events.received);
+        // The other thread may wait for a client that does not read.
+        self.disconnect(platform);
         self.release(platform);
     }
 

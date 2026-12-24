@@ -13,7 +13,7 @@ use core::time::Duration;
 use ctru_sys::sync::{Mutex, MutexGuard, OnceLock};
 use ctru_sys::{RawHandle, Result, ResultCode};
 
-use crate::connections::{Client, Connections, Owner};
+use crate::connections::{Client, Connections, Owner, Wish};
 use crate::context::{Context, Flags, Session, State, Watch};
 use crate::events::Step;
 use crate::packet::{Closed, Received};
@@ -169,11 +169,17 @@ impl<P: Platform> Server<P> {
         ResultCode(self.result.load(Acquire)).ok()
     }
 
-    /// Makes both threads end.
+    /// Makes both threads end. Needs no sockets.
     pub fn stop(&self, platform: &P) {
         if let Some(events) = self.events.get() {
             platform.signal(&events.stop);
         }
+    }
+
+    /// Closes all connections at once. After [`stop`](Self::stop) the threads do that as well, but
+    /// not while both of them wait for clients that do not read.
+    #[doc(alias = "server_kill_connections")]
+    pub fn disconnect(&self, platform: &P) {
         self.connections.lock().abort(platform);
     }
 
@@ -190,7 +196,7 @@ impl<P: Platform> Server<P> {
         if self.users.fetch_sub(1, AcqRel) != 2 {
             return;
         }
-        self.connections.lock().abort(platform);
+        self.disconnect(platform);
         *self.next_application.lock() = None;
         for index in 0..PROCESSES {
             let is_used = {
@@ -322,7 +328,7 @@ impl<P: Platform> Server<P> {
                         let client = self.connections.lock().clients[port];
                         let is_done = poll.is_broken
                             || client.is_none_or(|client| {
-                                client.should_close
+                                client.wish == Wish::Close
                                     || (poll.is_readable
                                         && self.answer(platform, client.context).is_err())
                             });
@@ -333,7 +339,7 @@ impl<P: Platform> Server<P> {
                 }
             }
         }
-        self.connections.lock().abort(platform);
+        self.disconnect(platform);
     }
 
     fn accept(&self, platform: &P, listener: P::Socket, port: usize) {
@@ -351,7 +357,7 @@ impl<P: Platform> Server<P> {
         self.connections.lock().clients[port] = Some(Client {
             socket,
             context,
-            should_close: false,
+            wish: Wish::Stay,
         });
         if self
             .accept_client(platform, context, socket, address)
@@ -600,7 +606,7 @@ impl<P: Platform> Server<P> {
         let mut clients = connections.clients.iter_mut().flatten();
         let client = clients.find(|client| client.context == context);
         client.is_some_and(|client| {
-            client.should_close = true;
+            client.wish = Wish::Close;
             true
         })
     }

@@ -421,12 +421,19 @@ fn acknowledgments() {
 
 #[test]
 fn stopping_frees_the_processes() {
-    let (console, host) = start();
-    let client = attached(&console, &host);
-    assert_eq!(ask(&client, &format!("Z0,{LOOP:x},4")), "OK");
-    host.stop();
-    assert!(!client.is_open());
-    assert!(!is_debugged(&console, 1));
+    // The system stops the server without sockets, the user with them.
+    for has_sockets in [false, true] {
+        let (console, host) = start();
+        let client = attached(&console, &host);
+        assert_eq!(ask(&client, &format!("Z0,{LOOP:x},4")), "OK");
+        if has_sockets {
+            host.server.stop(&console);
+            host.server.disconnect(&console);
+        }
+        host.stop();
+        assert!(!client.is_open());
+        assert!(!is_debugged(&console, 1));
+    }
 }
 
 /// Whatever the network sends, the server goes on and helps the next client.

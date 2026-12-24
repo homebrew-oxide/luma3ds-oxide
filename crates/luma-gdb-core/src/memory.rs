@@ -174,7 +174,9 @@ impl<P: Platform> Session<'_, P> {
     }
 
     /// Finds `pattern` in memory. It can also start on the page after the range.
+    // The buffer is too large for the stack below other commands.
     #[doc(alias = "GDB_SearchMemory")]
+    #[inline(never)]
     fn search(&self, address: u32, len: u32, pattern: &[u8]) -> Option<u32> {
         /// Registers of the hardware, which can change when they are read.
         const IO: core::ops::RangeInclusive<u32> = 0x1000_0000..=0x1800_0000;

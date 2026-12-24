@@ -218,14 +218,14 @@ impl<P: Platform> Session<'_, P> {
         let count = self
             .platform
             .process_handles(&process, class_token, &mut handles);
-        let handles = match count {
+        let count = match count {
             Ok(0) => return self.reply_text("Process has no handles ?\n"),
-            Ok(count) => &handles[..count.min(HANDLES)],
+            Ok(count) => count,
             Err(code) => return self.reply_code(code),
         };
         self.reply_output(|output| {
-            writeln!(output, "Found {} handles.", handles.len())?;
-            for (index, handle) in handles.iter().enumerate() {
+            writeln!(output, "Found {count} handles.")?;
+            for (index, handle) in handles.iter().take(count).enumerate() {
                 if output.len() >= LAST_START {
                     break;
                 }

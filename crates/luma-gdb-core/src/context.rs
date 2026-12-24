@@ -74,11 +74,31 @@ pub(crate) enum Watch {
     Running,
 }
 
-/// How a process ended.
+/// How a process ended. With these numbers `None` is zero, see [`LastEvent`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProcessEnd {
-    Exited,
-    Terminated,
+    Exited = 1,
+    Terminated = 2,
+}
+
+/// The last event of a process, if there is one.
+///
+/// Because of the fixed layout this is all zero without an event, which an `Option` is not. If
+/// everything in a new server is zero, the program file does not have to contain it.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum LastEvent {
+    None,
+    Some(DebugEventInfo),
+}
+
+impl LastEvent {
+    pub const fn get(self) -> Option<DebugEventInfo> {
+        match self {
+            Self::None => None,
+            Self::Some(event) => Some(event),
+        }
+    }
 }
 
 #[doc(alias = "GDBContext")]
@@ -108,7 +128,7 @@ pub(crate) struct Context<P: Platform> {
     pub launch: Option<Launch>,
     pub end: Option<ProcessEnd>,
     #[doc(alias = "latestDebugEvent")]
-    pub last_event: Option<DebugEventInfo>,
+    pub last_event: LastEvent,
 
     pub threads: Threads,
     /// These are zero without a thread.
@@ -158,7 +178,7 @@ impl<P: Platform> Context<P> {
             is_continued: false,
             launch: None,
             end: None,
-            last_event: None,
+            last_event: LastEvent::None,
             threads: Threads::new(),
             current_thread: 0,
             selected_thread: 0,
@@ -197,7 +217,7 @@ impl<P: Platform> Context<P> {
         self.state = State::Disconnected;
         self.reports_threads = false;
         self.has_process_ids = false;
-        self.last_event = None;
+        self.last_event = LastEvent::None;
         self.memory_list.clear();
         self.process_list.clear();
         self.files.close_all();
@@ -236,7 +256,7 @@ impl<P: Platform> Session<'_, P> {
 
     fn next_event(&mut self) -> Result<DebugEventInfo> {
         let event = self.platform.next_event(self.debug()?)?;
-        self.last_event = Some(event);
+        self.last_event = LastEvent::Some(event);
         Ok(event)
     }
 
@@ -258,20 +278,20 @@ impl<P: Platform> Session<'_, P> {
             // The process itself, and the stop because of the debugger.
             for _ in 0..2 {
                 let event = self.next_event()?;
-                self.last_event = Some(self.prepare_event(event));
+                self.last_event = LastEvent::Some(self.prepare_event(event));
                 self.continue_event()?;
             }
             // The main thread.
             self.server.wait_for(self.platform, self.debug_id())?;
             let event = self.next_event()?;
-            self.last_event = Some(self.prepare_event(event));
+            self.last_event = LastEvent::Some(self.prepare_event(event));
         } else {
             // The process and all of its threads come before the stop because of the debugger.
             while let Ok(event) = self.next_event() {
                 if matches!(event.event, DebugEvent::Exception(_)) {
                     break;
                 }
-                self.last_event = Some(self.prepare_event(event));
+                self.last_event = LastEvent::Some(self.prepare_event(event));
                 let _ = self.continue_event();
             }
         }

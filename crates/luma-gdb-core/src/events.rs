@@ -12,7 +12,7 @@ use ctru_sys::svc::{
 };
 
 use crate::Errno;
-use crate::context::{Flags, Launch, ProcessEnd, Session, State};
+use crate::context::{Flags, LastEvent, Launch, ProcessEnd, Session, State};
 use crate::packet::Reply;
 use crate::platform::Platform;
 use crate::registers::{CPSR, IS_THUMB, PC, numbered};
@@ -146,7 +146,7 @@ impl<P: Platform> Session<'_, P> {
         if self.end.is_some() {
             return Outcome::Ended;
         }
-        self.last_event = Some(info);
+        self.last_event = LastEvent::Some(info);
         let reply = self.stop_reply(&info);
         self.flags -= Flags::CONTINUING;
         if reply.is_ok() {
@@ -338,7 +338,7 @@ impl<P: Platform> Session<'_, P> {
     /// `?` asks why the process stopped.
     #[doc(alias = "GDB_HandleGetStopReason")]
     pub fn query_stop_reason(&mut self) -> Reply {
-        match (self.end, self.debug.is_some(), self.last_event) {
+        match (self.end, self.debug.is_some(), self.last_event.get()) {
             (Some(end), _, _) => self.reply_end(end),
             (None, false, _) => self.reply_end(ProcessEnd::Exited),
             (None, true, Some(event)) => self.stop_reply(&event),
@@ -498,7 +498,7 @@ impl<P: Platform> Session<'_, P> {
     }
 
     fn report_start(&mut self, result: ctru_sys::Result) -> Step {
-        match (result, self.last_event) {
+        match (result, self.last_event.get()) {
             (Ok(()), Some(event)) => Step::Done(self.stop_reply(&event)),
             (Ok(()), None) => Step::Done(Ok(0)),
             (Err(_), _) => Step::Detach(Then::Answer(Err(Errno::NotPermitted))),
