@@ -1,0 +1,13 @@
+[package]
+name = "luma-arm9"
+description = "First stage: chooses, patches and starts the firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true
