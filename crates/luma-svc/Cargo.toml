@@ -1,0 +1,15 @@
+[package]
+name = "luma-svc"
+description = "Supervisor calls that the kernel extension of Luma3DS adds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ctru-sys.workspace = true
+luma-abi.workspace = true
+
+[lints]
+workspace = true
