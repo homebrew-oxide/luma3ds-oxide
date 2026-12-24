@@ -2,15 +2,15 @@
 //! What the linker does not notice.
 
 use std::collections::BTreeSet;
-use std::ops::Range;
+use std::ops::RangeInclusive;
 
 use object::read::elf::ElfFile32;
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationTarget};
 
 use crate::Result;
 
-/// The part of the ITCM that belongs to the first stage.
-const ITCM: Range<u64> = 0x01FF_8000..0x01FF_B800;
+/// The part of the ITCM that belongs to the first stage, with its end, where the stack starts.
+const ITCM: RangeInclusive<u64> = 0x01FF_8000..=0x01FF_B800;
 
 /// A section of a FIRM is one block, and segments behind a gap would be missing in it.
 pub fn segments(file: &[u8]) -> Result<()> {
