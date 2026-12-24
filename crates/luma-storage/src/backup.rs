@@ -3,6 +3,7 @@
 
 use core::fmt::Write;
 
+use luma_abi::IS_FOR_EXPLOIT_DEVELOPMENT;
 use luma_fat::{Drive, Text};
 
 use crate::{Drives, Hardware, Result, Storage};
@@ -63,7 +64,8 @@ fn join(directory: &str, name: &str) -> Name {
 impl<H: Hardware> Storage<Drives<H>> {
     /// Updates the files after a new version of Luma3DS started for the first time.
     ///
-    /// Copies the running `boot.firm` to the CTRNAND if it comes from the SD card, saves what only
+    /// Copies the running `boot.firm` to the CTRNAND if it comes from the SD card, except in builds
+    /// for work on exploits, saves what only
     /// this console has, and removes old files. `launched` is the path of `boot.firm`, and
     /// `console_type` is the first byte that the MCU tells about the console.
     ///
@@ -77,7 +79,7 @@ impl<H: Hardware> Storage<Drives<H>> {
         let keep_nand = self.mount(Drive::SdCard).is_ok() && self.system.metadata(OPT_OUT).is_ok();
 
         let mut copied = Ok(());
-        if !keep_nand && is_on_sd && launched.starts_with("sdmc:") {
+        if !IS_FOR_EXPLOIT_DEVELOPMENT && !keep_nand && is_on_sd && launched.starts_with("sdmc:") {
             copied = self.copy(launched, "nand:/boot.firm", true);
         }
         let mut saved = Ok(());
