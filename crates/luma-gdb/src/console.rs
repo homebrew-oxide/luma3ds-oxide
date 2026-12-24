@@ -375,7 +375,6 @@ impl Platform for Console {
         luma_svc::physical_address_in(process.raw(), address)
     }
 
-    #[allow(unsafe_code)]
     fn copy_handle(&self, process: &Handle, handle: u32) -> Result<Handle> {
         let own = RawHandle::CURRENT_PROCESS;
         let copy = luma_svc::copy_handle(own, RawHandle(handle), process.raw())?;
