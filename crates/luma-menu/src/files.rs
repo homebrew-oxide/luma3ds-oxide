@@ -60,7 +60,11 @@ impl LumaFile {
     /// Opens a file by its path from the root of `archive`.
     pub fn open_from(archive: ArchiveId, path: impl Display, flags: OpenFlags) -> Result<Self> {
         let path = Text::<{ PATH_SIZE + 1 }>::new(format_args!("{path}\0"));
-        let path = Path::new(PathType::ASCII, path.as_bytes());
+        Self::open_path(archive, Path::new(PathType::ASCII, path.as_bytes()), flags)
+    }
+
+    /// Like [`Self::open_from`] for paths of any length.
+    pub fn open_path(archive: ArchiveId, path: Path<'_>, flags: OpenFlags) -> Result<Self> {
         let fs = &system::get().fs;
         let file = fs.open_file_directly(archive, Path::EMPTY, path, flags, Attributes::empty())?;
         Ok(Self { file, position: 0 })
@@ -87,6 +91,11 @@ impl LumaFile {
         self.file.set_size(size)
     }
 
+    /// Another file that consists of a part of this one.
+    pub fn open_part(&self, offset: u64, size: u64) -> Result<File<Horizon>> {
+        self.file.open_sub_file(offset, size)
+    }
+
     pub const fn seek(&mut self, position: u64) {
         self.position = position;
     }
@@ -107,11 +116,15 @@ impl LumaFile {
     }
 
     #[doc(alias = "IFile_Write")]
-    pub fn write(&mut self, mut data: &[u8]) -> Result {
+    pub fn write(&mut self, data: &[u8]) -> Result {
+        self.write_with(data, WriteFlags::empty())
+    }
+
+    pub fn write_with(&mut self, mut data: &[u8], flags: WriteFlags) -> Result {
         const NOTHING_WRITTEN: ResultCode = ResultCode(-1);
 
         while !data.is_empty() {
-            let count = self.file.write(self.position, data, WriteFlags::empty())?;
+            let count = self.file.write(self.position, data, flags)?;
             if count == 0 {
                 return Err(NOTHING_WRITTEN);
             }
