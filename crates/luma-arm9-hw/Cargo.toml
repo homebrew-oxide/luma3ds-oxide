@@ -1,0 +1,15 @@
+[package]
+name = "luma-arm9-hw"
+description = "Hardware that the ARM9 of the 3DS drives directly"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bitflags.workspace = true
+luma-mmio.workspace = true
+
+[lints]
+workspace = true
