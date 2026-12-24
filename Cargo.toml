@@ -62,3 +62,9 @@ panic = "abort"
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
+
+# The programs of the BASE memory region share a fixed amount of memory.
+[profile.release.package.luma-pm]
+opt-level = "z"
+[profile.release.package.luma-pm-core]
+opt-level = "z"

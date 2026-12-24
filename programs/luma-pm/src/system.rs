@@ -61,6 +61,8 @@ impl DerefMut for Exheader {
     }
 }
 
+// The calls to the services stay out of line. Each of them takes a command buffer and more from the
+// stack, which would otherwise be part of the frames of their callers.
 impl System for Pm {
     type Processes<'a> = ReentrantMutexGuard<'static, RefCell<ProcessList>>;
     type Exheader<'a> = Exheader;
@@ -187,23 +189,28 @@ impl System for Pm {
         self.tasks.run(task);
     }
 
+    #[inline(never)]
     fn load_process(&self, program: u64) -> Result<RawHandle> {
         let process = self.services.loader.load_process(program)?;
         Ok(process.into_raw())
     }
 
+    #[inline(never)]
     fn register_program(&self, program: &ProgramInfo, update: &ProgramInfo) -> Result<u64> {
         self.services.loader.register_program(program, update)
     }
 
+    #[inline(never)]
     fn unregister_program(&self, program: u64) -> Result {
         self.services.loader.unregister_program(program)
     }
 
+    #[inline(never)]
     fn program_info(&self, program: u64, exheader: &mut Info) -> Result {
         self.services.loader.program_info_into(program, exheader)
     }
 
+    #[inline(never)]
     fn register_storage(
         &self,
         process_id: u32,
@@ -215,30 +222,36 @@ impl System for Pm {
         fsreg.register(process_id, program, info, storage)
     }
 
+    #[inline(never)]
     fn unregister_storage(&self, process_id: u32) -> Result {
         self.services.fsreg.unregister(process_id)
     }
 
+    #[inline(never)]
     fn register_services(&self, process_id: u32, services: &[[u8; 8]]) -> Result {
         self.services.srvpm.register_process(process_id, services)
     }
 
+    #[inline(never)]
     fn unregister_services(&self, process_id: u32) -> Result {
         self.services.srvpm.unregister_process(process_id)
     }
 
+    #[inline(never)]
     fn notify_process(&self, notification: u32, process: RawHandle) -> Result {
         self.services
             .srvpm
             .publish_to_process(notification, process)
     }
 
+    #[inline(never)]
     fn publish(&self, notification: u32) -> Result {
         self.services
             .srv
             .publish(notification, PublishFlags::empty())
     }
 
+    #[inline(never)]
     fn mount_sd_card(&self) -> Result {
         let fs = Fs::open(&self.services.srv)?;
         let empty = Path::new(PathType::EMPTY, &[0]);
@@ -248,10 +261,12 @@ impl System for Pm {
         Ok(())
     }
 
+    #[inline(never)]
     fn open_config(&self) -> Result<Cfg<Horizon>> {
         Cfg::open(&self.services.srv)
     }
 
+    #[inline(never)]
     fn read_config(&self, config: &Cfg<Horizon>, block: u32, data: &mut [u8]) -> Result {
         config.config_info_blk8(block, data)
     }

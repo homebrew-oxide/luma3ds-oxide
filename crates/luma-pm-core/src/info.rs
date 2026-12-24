@@ -99,7 +99,7 @@ pub(crate) struct DependencyTree {
     /// The process of each title that runs.
     pub processes: [Option<Slot>; MAX_DEPENDENCIES],
     /// How often each title without a process is needed.
-    pub references: [u32; MAX_DEPENDENCIES],
+    pub references: [u16; MAX_DEPENDENCIES],
 }
 
 impl DependencyTree {
@@ -115,7 +115,7 @@ impl DependencyTree {
     #[doc(alias = "listMergeUniqueDependencies")]
     pub fn merge(&mut self, system: &impl System, exheader: &exheader::Info) {
         let added = Dependencies::read(system, exheader);
-        let mut references = [0; MAX_DEPENDENCIES];
+        let mut references = [0_u16; MAX_DEPENDENCIES];
 
         let processes = system.processes();
         for &title in added.titles() {
@@ -142,7 +142,7 @@ impl DependencyTree {
                 Some(id) => processes
                     .borrow_mut()
                     .get_mut(id.into())
-                    .add_references(count),
+                    .add_references(count.into()),
                 None => self.references[i] += count,
             }
         }

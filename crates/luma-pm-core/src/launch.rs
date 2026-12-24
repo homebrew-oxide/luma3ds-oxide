@@ -253,7 +253,7 @@ fn load_with_dependencies(
                         let mut list = processes.borrow_mut();
                         let launched = list.get_mut(id);
                         launched.flags |= process::AUTOLOADED | process::DEPENDENCIES_LOADED;
-                        launched.add_references(tree.references[i] - 1);
+                        launched.add_references(u32::from(tree.references[i]) - 1);
                     }
                     tree.references[i] = 0;
                     tree.merge(system, &dependency_exheader);

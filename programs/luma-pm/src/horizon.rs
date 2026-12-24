@@ -19,10 +19,7 @@ use luma_pm_core::{
 
 use crate::system::{Pm, Services};
 
-const WATCH_STACK_SIZE: usize = 0x1000;
-/// The calls of Rust to the services need more stack than those of the original, and a launch
-/// with dependencies nests them deepest. The main thread gets the same in the RSF.
-const TASK_STACK_SIZE: usize = 0x2000;
+const STACK_SIZE: usize = 0x1000;
 const PRIORITY: i32 = 0x17;
 /// Sent to restart the running application, for the Homebrew Menu on SAFE_FIRM.
 const RESTART_APPLICATION: u32 = 0x3000;
@@ -101,8 +98,8 @@ fn start() -> Pm {
 pub fn main() {
     let system = start();
 
-    static WATCH_STACK: Stack<WATCH_STACK_SIZE> = Stack::new();
-    static TASK_STACK: Stack<TASK_STACK_SIZE> = Stack::new();
+    static WATCH_STACK: Stack<STACK_SIZE> = Stack::new();
+    static TASK_STACK: Stack<STACK_SIZE> = Stack::new();
     static WATCHER: StaticThread = StaticThread::new(&WATCH_STACK);
     static WORKER: StaticThread = StaticThread::new(&TASK_STACK);
     require(WATCHER.start(PRIORITY, Processor::Default, watch_processes));
