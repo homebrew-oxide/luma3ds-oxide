@@ -65,10 +65,12 @@ pub struct Text<const N: usize> {
 }
 
 impl<const N: usize> Text<N> {
-    const EMPTY: Self = Self {
-        bytes: [0; N],
-        len: 0,
-    };
+    pub const fn new() -> Self {
+        Self {
+            bytes: [0; N],
+            len: 0,
+        }
+    }
 
     /// Appends a character, or returns [`None`] if it does not fit.
     fn push(&mut self, c: char) -> Option<()> {
@@ -83,11 +85,32 @@ impl<const N: usize> Text<N> {
     }
 }
 
+impl<const N: usize> Default for Text<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Fails if the text gets too long. It then ends with the last character that fits.
+impl<const N: usize> fmt::Write for Text<N> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        text.chars()
+            .try_for_each(|c| self.push(c))
+            .ok_or(fmt::Error)
+    }
+}
+
 impl<const N: usize> Deref for Text<N> {
     type Target = str;
 
     fn deref(&self) -> &str {
         self.as_str()
+    }
+}
+
+impl<const N: usize> fmt::Display for Text<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
     }
 }
 
@@ -119,13 +142,13 @@ impl Entry {
     #[doc(alias = "get_fileinfo")]
     pub(crate) fn new(entry: &[u8; ENTRY_SIZE], long_name: Option<&LongName>) -> Self {
         let lower_case = entry[LOWER_CASE];
-        let mut short_name = short_name(entry).unwrap_or(Text::EMPTY);
+        let mut short_name = short_name(entry).unwrap_or_default();
         let name = match long_name.and_then(long_text) {
             Some(name) if !name.is_empty() => name,
             _ => {
                 let name = with_case(&short_name, lower_case);
                 if lower_case == 0 {
-                    short_name = Text::EMPTY;
+                    short_name = Text::new();
                 }
                 name
             }
@@ -144,7 +167,7 @@ impl Entry {
 
 /// Returns [`None`] if the name is no valid UTF-16 or too long in UTF-8.
 fn long_text(name: &LongName) -> Option<Text<255>> {
-    let mut text = Text::EMPTY;
+    let mut text = Text::new();
     for c in char::decode_utf16(name.units().iter().copied()) {
         text.push(c.ok()?)?;
     }
@@ -152,7 +175,7 @@ fn long_text(name: &LongName) -> Option<Text<255>> {
 }
 
 fn short_name(entry: &[u8; ENTRY_SIZE]) -> Option<Text<12>> {
-    let mut text = Text::EMPTY;
+    let mut text = Text::new();
     for (index, &byte) in entry[..SHORT_NAME_SIZE].iter().enumerate() {
         if byte == b' ' {
             continue;
@@ -168,7 +191,7 @@ fn short_name(entry: &[u8; ENTRY_SIZE]) -> Option<Text<12>> {
 }
 
 fn with_case(short_name: &Text<12>, lower_case: u8) -> Text<255> {
-    let mut text = Text::EMPTY;
+    let mut text = Text::new();
     let mut bit = LOWER_CASE_BODY;
     for c in short_name.chars() {
         if c == '.' {
