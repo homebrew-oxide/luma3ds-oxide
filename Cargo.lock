@@ -197,6 +197,10 @@ version = "0.1.0"
 [[package]]
 name = "luma-patches"
 version = "0.1.0"
+dependencies = [
+ "luma-abi",
+ "luma-headers",
+]
 
 [[package]]
 name = "luma-plugin"

@@ -8,6 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+luma-abi.workspace = true
+luma-headers.workspace = true
 
 [lints]
 workspace = true
