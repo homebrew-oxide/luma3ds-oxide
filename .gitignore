@@ -3,5 +3,6 @@
 /target-*
 *.firm
 *.cxi
+Luma3DS*.zip
 .DS_Store
 *-keys.txt

@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! luma-pack [output]                          boot.firm in the current folder without an output
+//! luma-pack release <boot.3dsx> <cacert.pem>  Also make the archive for the SD card
 //! luma-pack keys --from <Luma3DS> <output>    Make the file for LUMA_KEYS from the source code
 //! ```
 
@@ -11,6 +12,7 @@
 
 mod check;
 mod keys;
+mod release;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -22,6 +24,7 @@ use makerom::{KeySet, Rsf, ncch};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// In the order in which the kernel starts them.
 const MODULES: [&str; 5] = ["loader", "sm", "pm", "pxi", "rosalina"];
 /// The first stage moves the modules from here to where the firmware expects them.
@@ -33,11 +36,13 @@ fn main() -> ExitCode {
         [command, from, source, output] if command == "keys" && from == "--from" => {
             write_keys(source, output)
         }
-        [] => pack("boot.firm".as_ref()),
-        [output] if output != "keys" => pack(output),
-        _ => {
-            Err("usage: luma-pack [output]\n       luma-pack keys --from <Luma3DS> <output>".into())
-        }
+        [command, menu, certificates] if command == "release" => write_release(menu, certificates),
+        [] => pack("boot.firm".as_ref()).map(drop),
+        [output] if output != "keys" && output != "release" => pack(output).map(drop),
+        _ => Err("usage: luma-pack [output]\n       \
+                  luma-pack release <boot.3dsx> <cacert.pem>\n       \
+                  luma-pack keys --from <Luma3DS> <output>"
+            .into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -53,24 +58,46 @@ fn write_keys(source: &Path, output: &Path) -> Result<()> {
     write(output, keys::collect(&text)?.as_bytes())
 }
 
-fn pack(output: &Path) -> Result<()> {
-    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+/// Makes `boot.firm` and the archive in the current folder.
+fn write_release(menu: &Path, certificates: &Path) -> Result<()> {
+    let (menu_file, certificates) = (read(menu)?, read(certificates)?);
+    if !menu_file.starts_with(b"3DSX") {
+        return Err(format!("{}: not a 3DSX file", menu.display()).into());
+    }
+    let firm = pack("boot.firm".as_ref())?;
+    // Without a tag this fails, and the name has no version.
+    let revision = Command::new("git")
+        .current_dir(ROOT)
+        .args(["describe", "--tags", "--match", "v[0-9]*", "--abbrev=8"])
+        .output()?;
+    let name = release::name(String::from_utf8(revision.stdout)?.trim());
+    let archive = release::archive(&menu_file, &certificates, &firm)?;
+    write(name.as_ref(), &archive)?;
+    println!("{name}: {} bytes", archive.len());
+    Ok(())
+}
+
+fn is_set(variable: &str) -> bool {
+    env::var_os(variable).is_some_and(|value| value == "1")
+}
+
+fn pack(output: &Path) -> Result<Vec<u8>> {
     for programs in ["arm9", "arm11", "k11", "sysmodules"] {
-        build(root, programs)?;
+        build(programs, &["--release"])?;
     }
 
-    let target = root.join(env::var_os("CARGO_TARGET_DIR").unwrap_or("target".into()));
-    let program = |triple: &str, name: &str| read(&target.join(triple).join("release").join(name));
+    let target = Path::new(ROOT).join(env::var_os("CARGO_TARGET_DIR").unwrap_or("target".into()));
+    let program = |triple: &str, name: &str| read(&target.join(triple).join(name));
     let mut modules = Vec::new();
-    let is_for_exploits = env::var_os("BUILD_FOR_EXPLOIT_DEV").is_some_and(|value| value == "1");
+    let is_for_exploits = is_set("BUILD_FOR_EXPLOIT_DEV");
     for name in &MODULES[..if is_for_exploits { 1 } else { MODULES.len() }] {
-        let elf = program("armv6k-nintendo-3ds", &format!("luma-{name}.elf"))?;
-        let rsf = read(&root.join(format!("programs/luma-{name}/{name}.rsf")))?;
+        let elf = program("armv6k-nintendo-3ds", &format!("release/luma-{name}.elf"))?;
+        let rsf = read(format!("{ROOT}/programs/luma-{name}/{name}.rsf").as_ref())?;
         modules.extend(module(&elf, &rsf).map_err(|error| format!("{name}: {error}"))?);
     }
-    let arm9 = program("armv5te-none-eabi", "luma-arm9")?;
-    let arm11 = program("armv6-none-eabi", "luma-arm11")?;
-    let k11_extension = program("armv6-none-eabi", "luma-k11-extension")?;
+    let arm9 = program("armv5te-none-eabi", "release/luma-arm9")?;
+    let arm11 = program("armv6-none-eabi", "release/luma-arm11")?;
+    let k11_extension = program("armv6-none-eabi", "release/luma-k11-extension")?;
     for elf in [&arm9, &arm11, &k11_extension] {
         check::segments(elf)?;
     }
@@ -103,7 +130,7 @@ fn pack(output: &Path) -> Result<()> {
             println!("  {function}");
         }
     }
-    Ok(())
+    Ok(firm)
 }
 
 fn write(path: &Path, content: &[u8]) -> Result<()> {
@@ -114,10 +141,11 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
-fn build(root: &Path, programs: &str) -> Result<()> {
+fn build(programs: &str, options: &[&str]) -> Result<()> {
     let status = Command::new(env::var_os("CARGO").unwrap_or("cargo".into()))
-        .current_dir(root)
-        .args([&format!("build-{programs}"), "--release"])
+        .current_dir(ROOT)
+        .arg(format!("build-{programs}"))
+        .args(options)
         .status()?;
     if !status.success() {
         return Err(format!("cannot build {programs}").into());

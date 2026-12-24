@@ -25,7 +25,16 @@ cargo build-arm9 --release        # Build the first stage
 cargo build-arm11 --release       # Build its helper on the ARM11
 cargo build-k11 --release         # Build the kernel extension
 cargo build-sysmodules --release  # Build the five system modules
+# Also make the archive for the SD card
+cargo pack release ../3ds-hbmenu-oxide/target/boot.3dsx cacert.pem
 ```
+
+The archive has the files and the name of a Luma3DS release. Nothing is downloaded for it, so it needs two files:
+
+| File | Where it comes from |
+| --- | --- |
+| `boot.3dsx` | `cargo boot-3dsx` in [3ds-hbmenu-oxide](https://github.com/homebrew-oxide/3ds-hbmenu-oxide), the homebrew menu |
+| `cacert.pem` | [curl](https://curl.se/docs/caextract.html), the certificates for `config/ssl` on the SD card |
 
 Environment variables change what a build does:
 

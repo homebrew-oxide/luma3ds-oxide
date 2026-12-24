@@ -14,3 +14,4 @@ publish = false
 firmtool = { path = "../../../firmtool-oxide/crates/firmtool" }
 makerom = { path = "../../../project-ctr-oxide/crates/makerom" }
 object = { version = "0.40", default-features = false, features = ["elf", "read_core", "std"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
