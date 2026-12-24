@@ -48,6 +48,7 @@ impl Packet {
     }
 
     /// Starts a new packet. Whether everything fits shows when it is sent.
+    #[inline(never)]
     pub fn start(&mut self) -> &mut Self {
         self.bytes[0] = b'$';
         self.len = 1;

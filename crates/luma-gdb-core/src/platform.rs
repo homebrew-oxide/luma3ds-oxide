@@ -38,7 +38,8 @@ impl From<SocketError> for ResultCode {
 /// What happened to a socket.
 #[derive(Clone, Copy, Debug)]
 pub struct Poll<S> {
-    pub socket: S,
+    /// Nothing happens without a socket.
+    pub socket: Option<S>,
     pub is_readable: bool,
     /// The connection is gone, or the socket is not valid.
     pub is_broken: bool,
@@ -143,12 +144,14 @@ pub trait Platform {
     fn continue_event(&self, debug: &Self::Handle, flags: DebugFlags) -> Result;
     fn break_process(&self, debug: &Self::Handle) -> Result;
     fn terminate_process(&self, debug: &Self::Handle);
+    /// Fills `registers`. The ones that `flags` leaves out are zero.
     fn thread_registers(
         &self,
         debug: &Self::Handle,
         thread: u32,
         flags: ThreadContextFlags,
-    ) -> Result<Registers>;
+        registers: &mut Registers,
+    ) -> Result;
     fn set_thread_registers(
         &self,
         debug: &Self::Handle,

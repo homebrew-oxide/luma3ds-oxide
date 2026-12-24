@@ -23,7 +23,7 @@ impl<P: Platform> Server<P> {
     /// Reports what happens to the processes, until the server stops.
     #[doc(alias = "GDB_RunMonitor")]
     pub fn monitor(&self, platform: &P) {
-        let Some(events) = self.events.get() else {
+        let Some(events) = self.events() else {
             return;
         };
         self.is_monitored.store(true, SeqCst);

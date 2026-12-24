@@ -107,13 +107,17 @@ impl<F> Files<F> {
 }
 
 /// A path for the system, with a zero at the end.
-#[derive(Debug, PartialEq, Eq)]
 struct FilePath([u16; PATH_SIZE + 1]);
 
 impl FilePath {
+    const fn new() -> Self {
+        Self([0; _])
+    }
+
     /// Decodes the hexadecimal digits of a path.
     #[doc(alias = "GDB_MakeUtf16Path")]
-    fn parse(digits: &[u8]) -> Result<Self, FileError> {
+    #[inline(never)]
+    fn set(&mut self, digits: &[u8]) -> Result<(), FileError> {
         if !digits.len().is_multiple_of(2) {
             return Err(FileError::Invalid);
         }
@@ -123,12 +127,11 @@ impl FilePath {
             .get_mut(..digits.len() / 2)
             .ok_or(FileError::NameTooLong)?;
         let size = Request::new(digits).decode_hex(bytes);
-        let mut path = [0; PATH_SIZE + 1];
-        let units = utf8_to_utf16(&mut path[..PATH_SIZE], &bytes[..size]);
+        let units = utf8_to_utf16(&mut self.0[..PATH_SIZE], &bytes[..size]);
         if units.ok_or(FileError::Invalid)? >= PATH_SIZE {
             return Err(FileError::NameTooLong);
         }
-        Ok(Self(path))
+        Ok(())
     }
 }
 
@@ -194,7 +197,9 @@ impl<'s, P: Platform> Session<'s, P> {
         if self.files.count >= FILES {
             return Err(FileError::TooManyFiles);
         }
-        let FilePath(path) = FilePath::parse(path)?;
+        let mut decoded = FilePath::new();
+        decoded.set(path)?;
+        let path = &decoded.0;
         let access = mode & open_mode::ACCESS;
         let mut flags = match access {
             open_mode::READ_ONLY if !has(open_mode::APPEND) => OpenFlags::READ,
@@ -206,9 +211,9 @@ impl<'s, P: Platform> Session<'s, P> {
 
         let platform = self.platform;
         if has(open_mode::CREATE) && has(open_mode::EXCLUSIVE) {
-            platform.create_file(&path)?;
+            platform.create_file(path)?;
         }
-        let file = platform.open_file(&path, flags)?;
+        let file = platform.open_file(path, flags)?;
         if access != open_mode::READ_ONLY && has(open_mode::TRUNCATE) {
             platform.set_file_size(&file, 0)?;
         }
@@ -287,10 +292,11 @@ impl<'s, P: Platform> Session<'s, P> {
             return Err(Errno::Malformed);
         }
         let platform = self.platform;
-        let result = FilePath::parse(request.text()).and_then(|FilePath(path)| {
-            match platform.open_file(&path, OpenFlags::READ) {
+        let mut path = FilePath::new();
+        let result = path.set(request.text()).and_then(|()| {
+            match platform.open_file(&path.0, OpenFlags::READ) {
                 Ok(file) => platform.file_size(&file).map(drop),
-                Err(_) => platform.open_directory(&path),
+                Err(_) => platform.open_directory(&path.0),
             }
             .map_err(FileError::from)
         });
@@ -312,8 +318,10 @@ impl<'s, P: Platform> Session<'s, P> {
         if request.is_empty() {
             return Err(Errno::Malformed);
         }
-        let result = FilePath::parse(request.text())
-            .and_then(|FilePath(path)| Ok(self.platform.delete_file(&path)?));
+        let mut path = FilePath::new();
+        let result = path
+            .set(request.text())
+            .and_then(|()| Ok(self.platform.delete_file(&path.0)?));
         self.reply_done(result)
     }
 }
@@ -373,7 +381,10 @@ mod tests {
 
     #[test]
     fn paths() {
-        let path = |digits: &[u8]| FilePath::parse(digits).map(|path| path.0);
+        let path = |digits: &[u8]| {
+            let mut path = FilePath::new();
+            path.set(digits).map(|()| path.0)
+        };
         let long = b"66".repeat(PATH_SIZE + 1);
         let expected: &[u16] = &[b'/'.into(), b'a'.into(), 0xe4, 0];
         assert!(path(b"2f61c3a4").unwrap().starts_with(expected));

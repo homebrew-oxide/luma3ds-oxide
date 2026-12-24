@@ -2,7 +2,7 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! What happens to a process, and commands that start, stop and end it.
 
-use core::fmt;
+use core::{fmt, mem};
 
 use ctru_sys::ResultCode;
 use ctru_sys::svc::{
@@ -15,7 +15,7 @@ use crate::Errno;
 use crate::context::{Flags, LastEvent, Launch, ProcessEnd, Session, State};
 use crate::packet::Reply;
 use crate::platform::Platform;
-use crate::registers::{CPSR, IS_THUMB, PC, push_numbered};
+use crate::registers::{CPSR, IS_THUMB, NO_REGISTERS, PC, push_numbered};
 use crate::request::{Base, Request};
 use crate::threads::{ALL_PROCESSES, from_client, to_client};
 use crate::watchpoints::Access;
@@ -36,8 +36,14 @@ const SIGSEGV: u8 = 11;
 const SIGSYS: u8 = 12;
 const SIGTERM: u8 = 15;
 
-/// What to do once a process is detached.
+/// What to do once a process is detached. Like [`LastEvent`], this is all zero in a new server.
+///
+/// If a command leaves something to do, the debugger lets go of the process, but the client stays.
+/// The context has to be unlocked for a moment before that.
+#[derive(Clone, Copy)]
+#[repr(u8)]
 pub(crate) enum Then {
+    Nothing,
     Done(Reply),
     /// Answers with `OK`.
     Confirm,
@@ -103,11 +109,12 @@ impl<P: Platform> Session<'_, P> {
     /// The kernel reports the wrong address for undefined Thumb instructions.
     fn correct_address(&self, thread: u32) {
         let flags = ThreadContextFlags::CPU_SPRS;
-        if let Ok(mut registers) = self.registers(thread, flags)
+        let mut registers = NO_REGISTERS;
+        if self.read_thread(thread, flags, &mut registers).is_ok()
             && registers[CPSR] & IS_THUMB != 0
         {
             registers[PC] = registers[PC].wrapping_add(2);
-            let _ = self.set_registers(thread, &registers, flags);
+            let _ = self.write_thread(thread, flags, &registers);
         }
     }
 
@@ -148,7 +155,7 @@ impl<P: Platform> Session<'_, P> {
     /// Whether the process goes on without the client.
     fn is_passing(&self, event: &DebugEvent) -> bool {
         match event {
-            DebugEvent::OutputString(_) => self.hio.is_none(),
+            DebugEvent::OutputString(_) => !self.hio.is_open(),
             DebugEvent::AttachThread(event) => {
                 event.creator_thread_id == 0 || !self.reports_threads
             }
@@ -203,7 +210,7 @@ impl<P: Platform> Session<'_, P> {
                 self.reply_thread(SIGTRAP, reason)
             }
             DebugEvent::OutputString(event) => {
-                if self.hio.is_some() {
+                if self.hio.is_open() {
                     return self.send_hio();
                 }
                 self.print_memory(event.string_address, event.string_size);
@@ -295,15 +302,16 @@ impl<P: Platform> Session<'_, P> {
     fn reply_thread(&mut self, signal: u8, reason: fmt::Arguments<'_>) -> Reply {
         let thread = self.current_thread;
         let id = self.thread_id(thread);
-        let registers = self.registers(thread, ThreadContextFlags::ALL);
+        let mut registers = NO_REGISTERS;
+        let result = self.read_thread(thread, ThreadContextFlags::ALL, &mut registers);
         let core = self.thread_parameter(thread, DebugThreadParameter::CreatorProcessor);
         let packet = self.packet.start();
         packet.format(format_args!("T{signal:02x}thread:{id};"));
-        if let Ok(registers) = &registers {
+        if result.is_ok() {
             if let Some(core) = core {
                 packet.format(format_args!("core:{core:x};"));
             }
-            push_numbered(packet, registers);
+            push_numbered(packet, &registers);
         }
         packet.format(reason);
         self.send_packet()
@@ -369,9 +377,10 @@ impl<P: Platform> Session<'_, P> {
             // The original skips the first digits of the address.
             let ([address], _) = request.skip(3).hex(b"\0")?;
             let flags = ThreadContextFlags::CPU_SPRS;
-            if let Ok(mut registers) = self.registers(thread, flags) {
+            let mut registers = NO_REGISTERS;
+            if self.read_thread(thread, flags, &mut registers).is_ok() {
                 registers[PC] = address;
-                let _ = self.set_registers(thread, &registers, flags);
+                let _ = self.write_thread(thread, flags, &registers);
             }
         }
         self.continue_process();
@@ -439,12 +448,11 @@ impl<P: Platform> Session<'_, P> {
     /// Lets go of the process now if the client stays, or when the connection is closed.
     fn start_detaching(&mut self, then: Then) -> Reply {
         self.state = State::Detaching;
+        self.then = then;
         if self.flags.contains(Flags::EXTENDED_REMOTE) {
-            self.then = Some(then);
-            Ok(())
-        } else {
-            self.finish_detaching(then)
+            return Ok(());
         }
+        self.finish_detaching()
     }
 
     /// `D` lets the process run without a debugger.
@@ -481,17 +489,16 @@ impl<P: Platform> Session<'_, P> {
     /// then stands still for good, and writes the instructions below its breakpoints into the next
     /// one. So let go of it before.
     fn replace_process(&mut self, then: Then) -> Reply {
+        self.then = then;
         if self.debug.is_some() {
-            self.then = Some(then);
-            Ok(())
-        } else {
-            self.finish_detaching(then)
+            return Ok(());
         }
+        self.finish_detaching()
     }
 
     fn report_start(&mut self, result: ctru_sys::Result) -> Reply {
         if result.is_err() {
-            self.then = Some(Then::Done(Err(Errno::NotPermitted)));
+            self.then = Then::Done(Err(Errno::NotPermitted));
             return Ok(());
         }
         match self.last_event.get() {
@@ -529,14 +536,15 @@ impl<P: Platform> Session<'_, P> {
         let launch = self.launch.filter(|_| self.flags.contains(needed));
         let launch = launch.ok_or(Errno::NotPermitted)?;
         self.flags |= Flags::TERMINATE;
-        self.then = Some(Then::Restart(launch));
+        self.then = Then::Restart(launch);
         Ok(())
     }
 
     /// Goes on after the process was detached.
     #[inline(never)]
-    pub fn finish_detaching(&mut self, then: Then) -> Reply {
-        match then {
+    pub fn finish_detaching(&mut self) -> Reply {
+        match mem::replace(&mut self.then, Then::Nothing) {
+            Then::Nothing => Ok(()),
             Then::Done(reply) => reply,
             Then::Confirm => self.reply_ok(),
             Then::Attach(process) => {
@@ -553,7 +561,7 @@ impl<P: Platform> Session<'_, P> {
             }
             Then::Restart(launch) => {
                 if self.launch(launch).is_err() && self.debug.is_some() {
-                    self.then = Some(Then::Done(Ok(())));
+                    self.then = Then::Done(Ok(()));
                 }
                 Ok(())
             }

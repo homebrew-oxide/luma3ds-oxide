@@ -28,11 +28,27 @@ const MOST_PARAMETERS: usize = 8;
 /// A request as it is in the memory of the process.
 #[doc(alias = "PackedGdbHioRequest")]
 pub(crate) struct HioRequest {
+    /// Zero without a request.
     address: u32,
     bytes: [u8; SIZE],
 }
 
 impl HioRequest {
+    pub const fn new() -> Self {
+        Self {
+            address: 0,
+            bytes: [0; SIZE],
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.address = 0;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.address != 0
+    }
+
     fn name(&self) -> &[u8] {
         until_zero(&self.bytes[NAME..FORMAT])
     }
@@ -58,16 +74,14 @@ impl<P: Platform> Session<'_, P> {
     pub fn fetch_hio(&mut self, address: u32) {
         let mut bytes = [0; SIZE];
         let is_valid = self.read_memory(address, &mut bytes) == SIZE && bytes.starts_with(MAGIC);
-        self.hio = (is_valid && address != 0).then_some(HioRequest { address, bytes });
+        self.hio.address = if is_valid { address } else { 0 };
+        self.hio.bytes = bytes;
     }
 
     /// Passes the request on to the client.
     #[doc(alias = "GDB_SendCurrentHioRequest")]
     pub fn send_hio(&mut self) -> Reply {
         let Context { hio, packet, .. } = &mut *self.context;
-        let Some(hio) = hio else {
-            return Ok(());
-        };
         packet.start().push(b"F");
         packet.push(hio.name());
         let mut size_offset = STRING_SIZES;
@@ -91,17 +105,17 @@ impl<P: Platform> Session<'_, P> {
     /// `F` is the answer to a request: the result and, if it failed, an error number.
     #[doc(alias = "GDB_HandleHioReply")]
     pub fn finish_hio(&mut self, request: Request<'_>) -> Reply {
-        let hio = self.hio.as_mut().ok_or(Errno::NotPermitted)?;
+        if !self.hio.is_open() {
+            return Err(Errno::NotPermitted);
+        }
         let (result, error) = parse_reply(request).ok_or(Errno::Malformed)?;
+        let hio = &mut self.hio;
         hio.set(RESULT, &result.to_le_bytes());
         hio.set(ERROR, &error.to_le_bytes());
         hio.set(IS_INTERRUPTED, &[0]);
         hio.set(FORMAT, &[0; MOST_PARAMETERS + 1]);
-        let is_written = match &self.hio {
-            Some(hio) => self.write_memory(hio.address, &hio.bytes),
-            None => Ok(()),
-        };
-        self.hio = None;
+        let is_written = self.write_memory(self.hio.address, &self.hio.bytes);
+        self.hio.clear();
         self.continue_process();
         is_written
     }

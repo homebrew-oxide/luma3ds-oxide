@@ -10,7 +10,7 @@ use crate::context::Session;
 use crate::packet::{CONTENT_SIZE, Packet, Reply};
 use crate::platform::Platform;
 use crate::query::{Command, find};
-use crate::registers::{CPSR, IS_THUMB, PC, R0, R12};
+use crate::registers::{CPSR, IS_THUMB, NO_REGISTERS, PC, R0, R12};
 use crate::request::{Base, Request, is_space};
 use crate::text::until_zero;
 use crate::{Errno, HandleDescription};
@@ -147,8 +147,9 @@ impl<'s, P: Platform> Session<'s, P> {
     fn sync_request(&self, thread: u32) -> Result<([u8; 12], u32, u32), &'static str> {
         let process = self.platform.open_process(self.process);
         let process = process.map_err(|_| INVALID_PROCESS)?;
-        let registers = self.registers(thread, ThreadContextFlags::CPU_REGS);
-        let registers = registers.map_err(|_| INVALID_THREAD)?;
+        let mut registers = NO_REGISTERS;
+        self.read_thread(thread, ThreadContextFlags::CPU_REGS, &mut registers)
+            .map_err(|_| INVALID_THREAD)?;
         let local_storage = self.threads.local_storage(thread).ok_or(INVALID_THREAD)?;
         let address = local_storage.wrapping_add(COMMAND_BUFFER);
         let header = self.read_word(address, 4).ok_or(INVALID_THREAD)?;

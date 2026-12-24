@@ -8,7 +8,8 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use core::time::Duration;
 
 use ctru_services::fs::{
-    ArchiveId, Attributes, File, MediaType, OpenFlags, Path, ProgramInfo, WriteFlags,
+    ArchiveId, Attributes, File, Fs, MediaType, OpenArchive, OpenFlags, Path, ProgramInfo,
+    WriteFlags,
 };
 use ctru_services::soc::{
     AddressFamily, Error, Linger, MessageFlags, PollEvents, PollFd, Protocol, SOL_SOCKET, Soc,
@@ -16,8 +17,8 @@ use ctru_services::soc::{
 };
 use ctru_sys::os;
 use ctru_sys::svc::{
-    self, CpuRegisters, DebugEventInfo, DebugFlags, DebugThreadParameter, FpuRegisters,
-    MemoryRegion, ResetType, ThreadContext, ThreadContextFlags, WAIT_FOREVER,
+    self, DebugEventInfo, DebugFlags, DebugThreadParameter, MemoryRegion, ResetType, ThreadContext,
+    ThreadContextFlags, WAIT_FOREVER,
 };
 use ctru_sys::{Handle, Horizon, RawHandle, Result, ResultCode};
 use luma_abi::svc::{HandleInfo, KernelState, ProcessInfo, SystemInfo, system_info_type};
@@ -84,6 +85,7 @@ fn nanoseconds(duration: Duration) -> i64 {
 
 /// Changes something in the kernel extension that takes only values.
 #[allow(unsafe_code)]
+#[inline(never)]
 fn set_kernel_state(state: KernelState, parameters: [u32; 3]) {
     // SAFETY: the callers only use states without addresses of this process.
     let _ = unsafe { luma_svc::set_kernel_state(state, parameters) };
@@ -177,22 +179,29 @@ impl Platform for Console {
         const SOCKETS: usize = 8;
 
         let mut sent = [PollFd::new(-1, PollEvents::POLLIN); SOCKETS];
-        for (sent, poll) in sent.iter_mut().zip(&*sockets) {
-            sent.id = poll.socket;
+        let mut count = 0;
+        for poll in &*sockets {
+            if let Some(socket) = poll.socket {
+                sent[count].id = socket;
+                count += 1;
+            }
         }
-        let sent = &sent[..sockets.len()];
         let mut received = [PollFd::new(-1, PollEvents::empty()); SOCKETS];
-        let received = &mut received[..sockets.len()];
-        let count = self
+        let ready = self
             .soc()?
-            .poll_into(sent, received, timeout.as_millis() as i32)
+            .poll_into(
+                &sent[..count],
+                &mut received[..count],
+                timeout.as_millis() as i32,
+            )
             .map_err(socket_error)?;
         let broken = PollEvents::POLLHUP | PollEvents::POLLERR | PollEvents::POLLNVAL;
-        for (poll, received) in sockets.iter_mut().zip(received) {
+        let used = sockets.iter_mut().filter(|poll| poll.socket.is_some());
+        for (poll, received) in used.zip(&received) {
             poll.is_readable = received.returned.contains(PollEvents::POLLIN);
             poll.is_broken = received.returned.intersects(broken);
         }
-        Ok(count)
+        Ok(ready)
     }
 
     fn peek(&self, socket: i32, buffer: &mut [u8]) -> SocketResult<usize> {
@@ -273,8 +282,13 @@ impl Platform for Console {
         debug: &Handle,
         thread: u32,
         flags: ThreadContextFlags,
-    ) -> Result<Registers> {
-        svc::debug_thread_context(debug.raw(), thread, flags).map(registers)
+        registers: &mut Registers,
+    ) -> Result {
+        read_context(
+            &svc::debug_thread_context(debug.raw(), thread, flags)?,
+            registers,
+        );
+        Ok(())
     }
 
     fn set_thread_registers(
@@ -487,26 +501,22 @@ impl Platform for Console {
     }
 
     fn create_file(&self, path: &[u16]) -> Result {
-        let fs = &system::get().fs;
-        let archive = fs.open_archive(ArchiveId::SDMC, Path::EMPTY)?;
+        let (fs, archive) = sd_card()?;
         fs.create_file(archive.raw(), utf16(path)?, Attributes::empty(), 0)
     }
 
     fn open_file(&self, path: &[u16], flags: OpenFlags) -> Result<File<Horizon>> {
-        let fs = &system::get().fs;
-        let archive = fs.open_archive(ArchiveId::SDMC, Path::EMPTY)?;
+        let (fs, archive) = sd_card()?;
         fs.open_file(archive.raw(), utf16(path)?, flags, Attributes::empty())
     }
 
     fn open_directory(&self, path: &[u16]) -> Result {
-        let fs = &system::get().fs;
-        let archive = fs.open_archive(ArchiveId::SDMC, Path::EMPTY)?;
+        let (fs, archive) = sd_card()?;
         fs.open_directory(archive.raw(), utf16(path)?).map(drop)
     }
 
     fn delete_file(&self, path: &[u16]) -> Result {
-        let fs = &system::get().fs;
-        let archive = fs.open_archive(ArchiveId::SDMC, Path::EMPTY)?;
+        let (fs, archive) = sd_card()?;
         fs.delete_file(archive.raw(), utf16(path)?)
     }
 
@@ -532,40 +542,47 @@ impl Platform for Console {
     }
 }
 
+#[inline(never)]
+fn sd_card() -> Result<(&'static Fs<Horizon>, OpenArchive<'static, Horizon>)> {
+    let fs = &system::get().fs;
+    Ok((fs, fs.open_archive(ArchiveId::SDMC, Path::EMPTY)?))
+}
+
 fn utf16(path: &[u16]) -> Result<Path<'_>> {
     Path::utf16(path).ok_or(FAILED)
 }
 
-fn registers(context: ThreadContext) -> Registers {
+/// Number of the first floating point register, after the ones of the processor.
+const S0: usize = 17;
+
+fn read_context(context: &ThreadContext, registers: &mut Registers) {
     let ThreadContext { cpu, fpu } = context;
-    let mut registers = [0; _];
-    let values = cpu
-        .r
-        .into_iter()
-        .chain([cpu.sp, cpu.lr, cpu.pc, cpu.cpsr])
-        .chain(fpu.s.map(f32::to_bits))
-        .chain([fpu.fpscr, fpu.fpexc]);
-    for (register, value) in registers.iter_mut().zip(values) {
-        *register = value;
+    registers[..13].copy_from_slice(&cpu.r);
+    registers[13] = cpu.sp;
+    registers[14] = cpu.lr;
+    registers[15] = cpu.pc;
+    registers[16] = cpu.cpsr;
+    for (register, value) in registers[S0..].iter_mut().zip(&fpu.s) {
+        *register = value.to_bits();
     }
-    registers
+    registers[49] = fpu.fpscr;
+    registers[50] = fpu.fpexc;
 }
 
 fn thread_context(registers: &Registers) -> ThreadContext {
-    ThreadContext {
-        cpu: CpuRegisters {
-            r: core::array::from_fn(|index| registers[index]),
-            sp: registers[13],
-            lr: registers[14],
-            pc: registers[15],
-            cpsr: registers[16],
-        },
-        fpu: FpuRegisters {
-            s: core::array::from_fn(|index| f32::from_bits(registers[17 + index])),
-            fpscr: registers[49],
-            fpexc: registers[50],
-        },
+    let mut context = ThreadContext::default();
+    let ThreadContext { cpu, fpu } = &mut context;
+    cpu.r.copy_from_slice(&registers[..13]);
+    cpu.sp = registers[13];
+    cpu.lr = registers[14];
+    cpu.pc = registers[15];
+    cpu.cpsr = registers[16];
+    for (value, register) in fpu.s.iter_mut().zip(&registers[S0..]) {
+        *value = f32::from_bits(*register);
     }
+    fpu.fpscr = registers[49];
+    fpu.fpexc = registers[50];
+    context
 }
 
 #[cfg(test)]
@@ -582,6 +599,8 @@ mod tests {
         assert_eq!(context.cpu.cpsr, values[16]);
         assert_eq!(context.fpu.s[31].to_bits(), values[48]);
         assert_eq!(context.fpu.fpexc, values[50]);
-        assert_eq!(registers(context), values);
+        let mut registers = [0; _];
+        read_context(&context, &mut registers);
+        assert_eq!(registers, values);
     }
 }

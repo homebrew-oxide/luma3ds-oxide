@@ -133,6 +133,7 @@ pub(crate) struct Context<P: Platform> {
     pub debug: Option<P::Handle>,
     /// How to start the process again.
     pub launch: Option<Launch>,
+    pub then: Then,
     pub end: Option<ProcessEnd>,
     #[doc(alias = "latestDebugEvent")]
     pub last_event: LastEvent,
@@ -144,7 +145,9 @@ pub(crate) struct Context<P: Platform> {
     #[doc(alias = "threadListDataPos")]
     pub thread_list_position: usize,
 
-    pub hio: Option<HioRequest>,
+    /// How many bytes come after the packet in its buffer.
+    pub behind: usize,
+    pub hio: HioRequest,
     pub files: Files<P::File>,
     pub packet: Packet,
     pub breakpoints: Breakpoints,
@@ -178,6 +181,7 @@ impl<P: Platform> Context<P> {
             watch: Watch::Nothing,
             is_continued: false,
             launch: None,
+            then: Then::Nothing,
             end: None,
             last_event: LastEvent::None,
             threads: Threads::new(),
@@ -188,7 +192,8 @@ impl<P: Platform> Context<P> {
             reports_threads: false,
             has_system_memory: false,
             breakpoints: Breakpoints::new(),
-            hio: None,
+            behind: 0,
+            hio: HioRequest::new(),
             files: Files::new(),
             thread_list: Text::new(),
             thread_list_position: 0,
@@ -230,11 +235,6 @@ pub(crate) struct Session<'a, P: Platform> {
     pub server: &'a Server<P>,
     pub platform: &'a P,
     pub context: &'a mut Context<P>,
-    /// How many bytes come after the packet in its buffer.
-    pub behind: usize,
-    /// If a command sets this, the debugger lets go of the process, but the client stays. The
-    /// context has to be unlocked for a moment before that.
-    pub then: Option<Then>,
 }
 
 impl<P: Platform> Deref for Session<'_, P> {
@@ -355,7 +355,7 @@ impl<P: Platform> Session<'_, P> {
         self.threads.clear();
         self.thread_list.clear();
         self.thread_list_position = 0;
-        self.hio = None;
+        self.hio.clear();
     }
 
     fn finish_events(&self, debug: &P::Handle) {

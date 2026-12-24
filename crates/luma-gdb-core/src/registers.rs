@@ -11,6 +11,7 @@ use crate::platform::{Platform, Registers};
 use crate::request::Request;
 
 const REGISTER_BYTES: usize = size_of::<Registers>();
+pub(crate) const NO_REGISTERS: Registers = [0; _];
 
 /// Indices of single registers in [`Registers`].
 pub(crate) const R0: usize = 0;
@@ -79,18 +80,28 @@ fn set_words(words: &mut [u32], bytes: &[u8]) {
 }
 
 impl<P: Platform> Session<'_, P> {
-    pub fn registers(&self, thread: u32, flags: ThreadContextFlags) -> Result<Registers, Errno> {
+    #[inline(never)]
+    pub fn read_thread(
+        &self,
+        thread: u32,
+        flags: ThreadContextFlags,
+        registers: &mut Registers,
+    ) -> Reply {
         self.debug()
-            .and_then(|debug| self.platform.thread_registers(debug, thread, flags))
+            .and_then(|debug| {
+                self.platform
+                    .thread_registers(debug, thread, flags, registers)
+            })
             .map_err(|_| Errno::NotPermitted)
     }
 
-    pub fn set_registers(
+    #[inline(never)]
+    pub fn write_thread(
         &self,
         thread: u32,
-        registers: &Registers,
         flags: ThreadContextFlags,
-    ) -> Result<(), Errno> {
+        registers: &Registers,
+    ) -> Reply {
         self.debug()
             .and_then(|debug| {
                 self.platform
@@ -103,7 +114,8 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_HandleReadRegisters")]
     pub fn read_registers(&mut self) -> Reply {
         let thread = self.select_thread();
-        let registers = self.registers(thread, ThreadContextFlags::ALL)?;
+        let mut registers = NO_REGISTERS;
+        self.read_thread(thread, ThreadContextFlags::ALL, &mut registers)?;
         push_words(self.packet.start(), &registers);
         self.send_packet()
     }
@@ -116,9 +128,9 @@ impl<P: Platform> Session<'_, P> {
         if request.decode_hex(&mut bytes) != REGISTER_BYTES {
             return Err(Errno::NotPermitted);
         }
-        let mut registers: Registers = [0; _];
+        let mut registers = NO_REGISTERS;
         set_words(&mut registers, &bytes);
-        self.set_registers(thread, &registers, ThreadContextFlags::ALL)?;
+        self.write_thread(thread, ThreadContextFlags::ALL, &registers)?;
         self.reply_ok()
     }
 
@@ -128,7 +140,8 @@ impl<P: Platform> Session<'_, P> {
         let thread = self.select_thread();
         let ([number], _) = request.hex(b"\0")?;
         let Location { flags, index, size } = Location::of(number).ok_or(Errno::Invalid)?;
-        let registers = self.registers(thread, flags)?;
+        let mut registers = NO_REGISTERS;
+        self.read_thread(thread, flags, &mut registers)?;
         push_words(self.packet.start(), &registers[index..][..size]);
         self.send_packet()
     }
@@ -148,9 +161,10 @@ impl<P: Platform> Session<'_, P> {
         if value.decode_hex(bytes) != bytes.len() || value.at(2 * bytes.len()) != 0 {
             return Err(Errno::Invalid);
         }
-        let mut registers = self.registers(thread, flags)?;
+        let mut registers = NO_REGISTERS;
+        self.read_thread(thread, flags, &mut registers)?;
         set_words(&mut registers[index..], bytes);
-        self.set_registers(thread, &registers, flags)?;
+        self.write_thread(thread, flags, &registers)?;
         self.reply_ok()
     }
 }

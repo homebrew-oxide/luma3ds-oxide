@@ -13,10 +13,11 @@ use core::time::Duration;
 use ctru_sys::sync::{Mutex, MutexGuard, OnceLock};
 use ctru_sys::{RawHandle, Result, ResultCode};
 
-use crate::connections::{Client, Connections, Owner, Wish};
+use crate::connections::{Client, Connections, PORTS};
 use crate::context::{Context, Flags, Session, State, Watch};
+use crate::events::Then;
 use crate::packet::{Received, Reply};
-use crate::platform::{Platform, SocketError};
+use crate::platform::{Platform, Poll, SocketError};
 use crate::request::{BUFFER_SIZE, Request};
 use crate::watchpoints::Watchpoints;
 use crate::{Errno, FIRST_PORT, NEXT_APPLICATION_PORT, PROCESSES};
@@ -79,7 +80,7 @@ pub struct Server<P: Platform> {
     /// Why the server did not start.
     #[doc(alias = "init_result")]
     result: AtomicI32,
-    pub(crate) events: OnceLock<Events<P::Handle>>,
+    events: OnceLock<Events<P::Handle>>,
     /// Index of the context for the next application.
     #[doc(alias = "nextApplicationGdbCtx")]
     next_application: Mutex<Option<usize>>,
@@ -134,8 +135,14 @@ impl<P: Platform> Server<P> {
         result
     }
 
+    // Out of line, because almost everything needs these.
+    #[inline(never)]
+    pub(crate) fn events(&self) -> Option<&Events<P::Handle>> {
+        self.events.get()
+    }
+
     fn reset(&self, platform: &P) -> Result {
-        if self.events.get().is_none() {
+        if self.events().is_none() {
             let events = Events {
                 stop: platform.create_event(true)?,
                 updated: platform.create_event(false)?,
@@ -145,7 +152,7 @@ impl<P: Platform> Server<P> {
             // Only one thread gets here.
             let _ = self.events.set(events);
         }
-        if let Some(events) = self.events.get() {
+        if let Some(events) = self.events() {
             platform.clear(&events.stop);
             platform.clear(&events.started);
         }
@@ -159,7 +166,7 @@ impl<P: Platform> Server<P> {
 
     /// Waits until clients can connect.
     pub fn wait_until_started(&self, platform: &P, timeout: Duration) -> Result {
-        let events = self.events.get().ok_or(FAILED)?;
+        let events = self.events().ok_or(FAILED)?;
         let objects = [
             P::raw(&events.started),
             P::raw(&events.stop),
@@ -171,7 +178,7 @@ impl<P: Platform> Server<P> {
 
     /// Makes both threads end. Needs no sockets.
     pub fn stop(&self, platform: &P) {
-        if let Some(events) = self.events.get() {
+        if let Some(events) = self.events() {
             platform.signal(&events.stop);
         }
     }
@@ -212,15 +219,20 @@ impl<P: Platform> Server<P> {
 
     #[doc(alias = "server_should_exit")]
     pub(crate) fn should_exit(&self, platform: &P) -> bool {
-        self.events.get().is_none_or(|events| {
+        self.should_exit_within(platform, Duration::ZERO)
+    }
+
+    #[inline(never)]
+    fn should_exit_within(&self, platform: &P, timeout: Duration) -> bool {
+        self.events().is_none_or(|events| {
             let objects = [P::raw(&events.stop), platform.termination()];
-            platform.wait(&objects, Some(Duration::ZERO)).is_some()
+            platform.wait(&objects, Some(timeout)).is_some()
         })
     }
 
     /// Waits for an object, but not longer than the server runs.
     pub(crate) fn wait_for(&self, platform: &P, object: RawHandle) -> Result {
-        let events = self.events.get().ok_or(FAILED)?;
+        let events = self.events().ok_or(FAILED)?;
         let objects = [platform.termination(), P::raw(&events.stop), object];
         match platform.wait(&objects, None) {
             Some(2) => Ok(()),
@@ -237,15 +249,13 @@ impl<P: Platform> Server<P> {
             server: self,
             platform,
             context,
-            behind: 0,
-            then: None,
         }
     }
 
     /// Answers the clients until the server stops.
     #[doc(alias = "GDB_RunServer")]
     pub fn run(&self, platform: &P) {
-        let Some(events) = self.events.get() else {
+        let Some(events) = self.events() else {
             return;
         };
         match self.listen(platform) {
@@ -270,28 +280,23 @@ impl<P: Platform> Server<P> {
                 platform.close(socket);
                 return Err(error.into());
             }
-            self.connections.lock().listeners[index] = Some(socket);
+            self.connections.lock().sockets[index] = Some(socket);
         }
         Ok(())
     }
 
     /// Creates a socket. The network may need a moment for the first one.
     fn create_socket(&self, platform: &P) -> Result<P::Socket> {
-        const RETRIES: usize = 14;
-
-        let events = self.events.get().ok_or(FAILED)?;
-        let objects = [platform.termination(), P::raw(&events.stop)];
-        for _ in 0..RETRIES {
+        let mut retries = 14;
+        loop {
             match platform.create_socket() {
-                Err(SocketError::Call) => {}
+                Err(SocketError::Call) if retries != 0 => retries -= 1,
                 result => return result.map_err(ResultCode::from),
             }
-            let timeout = Some(Duration::from_millis(100));
-            if platform.wait(&objects, timeout).is_some() {
+            if self.should_exit_within(platform, Duration::from_millis(100)) {
                 return Err(FAILED);
             }
         }
-        platform.create_socket().map_err(ResultCode::from)
     }
 
     #[doc(alias = "server_run")]
@@ -303,64 +308,72 @@ impl<P: Platform> Server<P> {
                     platform.sleep(Duration::from_secs(1));
                 }
             }
-            let sockets = self.connections.lock().sockets();
-            let Some(mut sockets) = sockets else {
+            let mut polls = self.connections.lock().sockets.map(|socket| Poll {
+                socket,
+                is_readable: false,
+                is_broken: false,
+            });
+            if polls.iter().all(|poll| poll.socket.is_none()) {
                 platform.sleep(Duration::from_millis(12));
                 continue;
-            };
-            let polls = &mut sockets.polls[..sockets.len];
-            let result = platform.poll(polls, Duration::from_millis(50));
+            }
+            let result = platform.poll(&mut polls, Duration::from_millis(50));
             if self.should_exit(platform) || matches!(result, Err(SocketError::Service(_))) {
                 break;
             }
-            for (poll, owner) in polls.iter().zip(sockets.owners) {
-                match owner {
-                    Owner::Listener(port) if poll.is_broken => {
-                        let listener = self.connections.lock().listeners[port].take();
-                        if let Some(socket) = listener {
-                            platform.close(socket);
-                        }
+            for (index, poll) in polls.iter().enumerate() {
+                let Some(socket) = poll.socket else {
+                    continue;
+                };
+                if index >= PORTS {
+                    let port = index - PORTS;
+                    if poll.is_broken || !self.keep_client(platform, port, poll.is_readable) {
+                        self.close(platform, port);
                     }
-                    Owner::Listener(port) => {
-                        if poll.is_readable {
-                            self.accept(platform, poll.socket, port);
-                        }
-                    }
-                    Owner::Client(port) => {
-                        let client = self.connections.lock().clients[port];
-                        let is_done = poll.is_broken
-                            || client.is_none_or(|client| {
-                                client.wish == Wish::Close
-                                    || (poll.is_readable
-                                        && self.answer(platform, client.context).is_err())
-                            });
-                        if is_done {
-                            self.close(platform, port);
-                        }
-                    }
+                } else if poll.is_broken {
+                    self.close_socket(platform, index);
+                } else if poll.is_readable {
+                    self.accept(platform, socket, index);
                 }
             }
         }
         self.disconnect(platform);
     }
 
+    /// Answers a client if it sent something. Returns whether the connection goes on.
+    fn keep_client(&self, platform: &P, port: usize, is_readable: bool) -> bool {
+        let Some(client) = self.client(port) else {
+            return false;
+        };
+        !client.is_unwanted && (!is_readable || self.answer(platform, client.context).is_ok())
+    }
+
+    fn client(&self, port: usize) -> Option<Client> {
+        let connections = self.connections.lock();
+        connections.sockets[PORTS + port].map(|_| connections.clients[port])
+    }
+
     fn accept(&self, platform: &P, listener: P::Socket, port: usize) {
         let Ok((socket, address)) = platform.accept(listener) else {
             return;
         };
-        let is_free = self.connections.lock().clients[port].is_none();
-        let context = (is_free && !self.should_exit(platform))
-            .then(|| self.assign(platform, FIRST_PORT + port as u16))
-            .flatten();
+        let context = if self.client(port).is_none() && !self.should_exit(platform) {
+            self.assign(platform, FIRST_PORT + port as u16)
+        } else {
+            None
+        };
         let Some(context) = context else {
             platform.close(socket);
             return;
         };
-        self.connections.lock().clients[port] = Some(Client {
-            socket,
-            context,
-            wish: Wish::Stay,
-        });
+        {
+            let mut connections = self.connections.lock();
+            connections.sockets[PORTS + port] = Some(socket);
+            connections.clients[port] = Client {
+                context,
+                is_unwanted: false,
+            };
+        }
         if self
             .accept_client(platform, context, socket, address)
             .is_err()
@@ -372,14 +385,17 @@ impl<P: Platform> Server<P> {
     /// Ends the connection of a client.
     #[doc(alias = "server_close_ctx")]
     fn close(&self, platform: &P, port: usize) {
-        let client = self.connections.lock().clients[port];
-        if let Some(client) = client {
+        if let Some(client) = self.client(port) {
             self.close_client(platform, client.context);
             // The user can wait for this.
-            let client = self.connections.lock().clients[port].take();
-            if let Some(client) = client {
-                platform.close(client.socket);
-            }
+            self.close_socket(platform, PORTS + port);
+        }
+    }
+
+    fn close_socket(&self, platform: &P, index: usize) {
+        let socket = self.connections.lock().sockets[index].take();
+        if let Some(socket) = socket {
+            platform.close(socket);
         }
     }
 
@@ -459,7 +475,7 @@ impl<P: Platform> Server<P> {
     /// Makes sure that the monitor does not wait for the process any more.
     fn stop_watching(&self, platform: &P, index: usize) {
         self.contexts[index].lock().watch = Watch::Nothing;
-        if let Some(events) = self.events.get() {
+        if let Some(events) = self.events() {
             platform.clear(&events.received);
             platform.signal(&events.updated);
             if self.is_monitored.load(SeqCst) {
@@ -470,7 +486,7 @@ impl<P: Platform> Server<P> {
 
     /// Lets the monitor look at the contexts again.
     pub(crate) fn update_monitor(&self, platform: &P) {
-        if let Some(events) = self.events.get() {
+        if let Some(events) = self.events() {
             platform.signal(&events.updated);
         }
     }
@@ -497,8 +513,7 @@ impl<P: Platform> Server<P> {
                 session.handle(Request::new(&buffer[1..]))
             }
         };
-        let mut then = session.then;
-        while let Some(next) = then {
+        while !matches!(context.then, Then::Nothing) {
             context.state = State::Detaching;
             drop(context);
             self.stop_watching(platform, index);
@@ -506,8 +521,7 @@ impl<P: Platform> Server<P> {
             let mut session = self.session(platform, &mut context);
             session.detach();
             session.flags &= Flags::CONNECTION;
-            reply = session.finish_detaching(next);
-            then = session.then;
+            reply = session.finish_detaching();
         }
         if let Err(error) = reply
             && error != Errno::Closed
@@ -610,11 +624,11 @@ impl<P: Platform> Server<P> {
 
     /// Returns whether there still is a client with this context.
     fn ask_to_close(&self, context: usize) -> bool {
-        let mut connections = self.connections.lock();
-        let mut clients = connections.clients.iter_mut().flatten();
-        let client = clients.find(|client| client.context == context);
-        client.is_some_and(|client| {
-            client.wish = Wish::Close;
+        let Connections { sockets, clients } = &mut *self.connections.lock();
+        let mut clients = clients.iter_mut().zip(&sockets[PORTS..]);
+        let client = clients.find(|(client, socket)| socket.is_some() && client.context == context);
+        client.is_some_and(|(client, _)| {
+            client.is_unwanted = true;
             true
         })
     }

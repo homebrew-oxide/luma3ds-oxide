@@ -649,7 +649,7 @@ impl Platform for Console {
         if let Some(error) = self.lock().network_error {
             return Err(error);
         }
-        let ids: Vec<u32> = sockets.iter().map(|poll| poll.socket).collect();
+        let ids: Vec<u32> = sockets.iter().filter_map(|poll| poll.socket).collect();
         let wait = Wait::Sockets(ids.clone());
         let status = self.block(&wait, Some(timeout), |state| {
             let status = ids.iter().map(|&socket| state.socket_status(socket));
@@ -661,7 +661,8 @@ impl Platform for Console {
             Some(status)
         });
         let status = status.unwrap_or_else(|| vec![(false, false); ids.len()]);
-        for (poll, &(is_readable, is_broken)) in sockets.iter_mut().zip(&status) {
+        let used = sockets.iter_mut().filter(|poll| poll.socket.is_some());
+        for (poll, &(is_readable, is_broken)) in used.zip(&status) {
             poll.is_readable = is_readable;
             poll.is_broken = is_broken;
         }
@@ -742,8 +743,10 @@ impl Platform for Console {
         debug: &Handle,
         thread: u32,
         flags: ThreadContextFlags,
-    ) -> Result<Registers> {
-        self.lock().thread_registers(debug.raw, thread, flags)
+        registers: &mut Registers,
+    ) -> Result {
+        *registers = self.lock().thread_registers(debug.raw, thread, flags)?;
+        Ok(())
     }
 
     fn set_thread_registers(
