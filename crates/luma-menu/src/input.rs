@@ -7,7 +7,9 @@
 
 use ctru_services::hid::{Hid, Keys};
 use ctru_sys::svc;
+use luma_mmio::Reg;
 
+use crate::display::PHYSICAL;
 use crate::overlay::{self, Screen, State};
 use crate::system;
 
@@ -18,6 +20,12 @@ const DIRECTIONS: Keys = Keys::UP
     .union(Keys::RIGHT);
 
 const MILLISECOND: i64 = 1_000_000;
+
+/// A cleared bit is a pressed button.
+// SAFETY: a register that only reports the buttons, at the address where the kernel extension maps
+// it.
+#[allow(unsafe_code)]
+const BUTTONS: Reg<u32> = unsafe { Reg::new(PHYSICAL | 0x1014_6000) };
 
 #[doc(alias = "hidInit")]
 pub(crate) fn start() {
@@ -84,6 +92,20 @@ pub fn wait_held_timeout(timeout: impl Into<Option<u32>>) -> (Keys, Keys) {
 #[doc(alias = "scanHeldKeys")]
 pub fn held() -> Keys {
     scan(&mut overlay::state()).map_or(Keys::empty(), |(_, held)| held)
+}
+
+/// Where the touch screen was touched when the keys were read last, or (0, 0).
+#[doc(alias = "hidTouchRead")]
+pub fn touch() -> (u16, u16) {
+    let touch = overlay::state().hid.as_ref().map(Hid::touch);
+    touch.map_or((0, 0), |touch| (touch.px, touch.py))
+}
+
+/// The buttons right now, in the order of [`Keys`]. Needs no service and knows neither the sticks
+/// nor the additional buttons of the New 3DS.
+#[doc(alias = "HID_PAD")]
+pub fn buttons() -> u32 {
+    BUTTONS.read() ^ 0xFFF
 }
 
 /// Waits until keys are held together, and returns them once they are released.

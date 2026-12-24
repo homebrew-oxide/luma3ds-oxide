@@ -50,11 +50,15 @@ impl LumaFile {
     /// Opens a file by its path from the root of the [`archive`].
     #[doc(alias = "IFile_Open")]
     pub fn open(path: impl Display, flags: OpenFlags) -> Result<Self> {
+        Self::open_from(archive(), path, flags)
+    }
+
+    /// Opens a file by its path from the root of `archive`.
+    pub fn open_from(archive: ArchiveId, path: impl Display, flags: OpenFlags) -> Result<Self> {
         let path = Text::<{ PATH_SIZE + 1 }>::new(format_args!("{path}\0"));
         let path = Path::new(PathType::ASCII, path.as_bytes());
         let fs = &system::get().fs;
-        let file =
-            fs.open_file_directly(archive(), Path::EMPTY, path, flags, Attributes::empty())?;
+        let file = fs.open_file_directly(archive, Path::EMPTY, path, flags, Attributes::empty())?;
         Ok(Self { file, position: 0 })
     }
 

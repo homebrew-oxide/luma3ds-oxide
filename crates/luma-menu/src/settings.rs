@@ -2,7 +2,7 @@
 // Copyright (C) 2016-2025 Aurora Wright, TuxSH
 //! Settings that the menu changes while the system runs.
 
-use core::sync::atomic::{AtomicI16, AtomicU32, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU32, Ordering::*};
 
 use ctru_services::mcuhwc::McuHwc;
 use ctru_sys::Result;
@@ -14,6 +14,8 @@ use crate::system;
 
 static MENU_COMBO: AtomicU32 = AtomicU32::new(DEFAULT_MENU_COMBO);
 static TIME_ZONE_OFFSET: AtomicI16 = AtomicI16::new(0);
+static PLUGIN_LOADER_ENABLED: AtomicBool = AtomicBool::new(false);
+static SAVE_REQUESTED: AtomicBool = AtomicBool::new(false);
 static MCU: Mutex<McuSettings> = Mutex::new(McuSettings {
     flags: McuFlags::empty(),
     volume_override: PercentOverride::UNSET,
@@ -41,6 +43,7 @@ pub fn load() {
     }
     let offset = system::info(SystemInfo::TIME_ZONE_OFFSET) as i16;
     TIME_ZONE_OFFSET.store(offset, Release);
+    set_plugin_loader_enabled(system::info(SystemInfo::PLUGIN_LOADER_FLAGS) & 1 != 0);
     *MCU.lock() = McuSettings {
         flags: McuFlags::from_bits_retain(system::info(SystemInfo::MCU_FLAGS) as u8),
         volume_override: PercentOverride(system::info(SystemInfo::VOLUME_OVERRIDE) as u8),
@@ -69,6 +72,22 @@ pub fn time_zone_offset() -> i16 {
 
 pub fn set_time_zone_offset(minutes: i16) {
     TIME_ZONE_OFFSET.store(minutes, Release);
+}
+
+/// Whether plugins start together with their game.
+#[doc(alias = "PluginLoader__IsEnabled")]
+pub fn plugin_loader_enabled() -> bool {
+    PLUGIN_LOADER_ENABLED.load(Acquire)
+}
+
+pub fn set_plugin_loader_enabled(is_enabled: bool) {
+    PLUGIN_LOADER_ENABLED.store(is_enabled, Release);
+}
+
+/// Has the thread of the menu write the settings to the file as soon as the menu is closed.
+#[doc(alias = "LumaConfig_RequestSaveSettings")]
+pub fn request_save() {
+    SAVE_REQUESTED.store(true, Release);
 }
 
 pub fn mcu() -> McuSettings {

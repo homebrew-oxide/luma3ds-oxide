@@ -10,7 +10,7 @@ use luma_mmio::Reg;
 
 /// The kernel extension maps all physical addresses here, without a cache.
 #[doc(alias = "PA_PTR")]
-const PHYSICAL: usize = 1 << 31;
+pub(crate) const PHYSICAL: usize = 1 << 31;
 
 /// # Safety
 ///
