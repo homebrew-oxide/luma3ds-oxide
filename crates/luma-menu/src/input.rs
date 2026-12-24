@@ -83,6 +83,11 @@ pub fn wait_timeout(timeout: impl Into<Option<u32>>) -> Keys {
     wait_held_timeout(timeout).0
 }
 
+/// [`wait_timeout`] for a thread that has locked the screen.
+pub(crate) fn wait_locked(state: &mut State, timeout: impl Into<Option<u32>>) -> Keys {
+    wait_with(|| scan(state), timeout.into()).0
+}
+
 /// Returns pressed and held keys.
 #[doc(alias = "waitInputWithTimeoutEx")]
 pub fn wait_held_timeout(timeout: impl Into<Option<u32>>) -> (Keys, Keys) {
@@ -149,7 +154,7 @@ impl Screen<'_> {
     }
 
     pub fn wait_timeout(&mut self, timeout: impl Into<Option<u32>>) -> Keys {
-        wait_with(|| scan(&mut self.state), timeout.into()).0
+        wait_locked(&mut self.state, timeout)
     }
 
     pub fn wait_combo_timeout(&mut self, timeout: impl Into<Option<u32>>) -> Keys {

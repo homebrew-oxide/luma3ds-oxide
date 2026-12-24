@@ -2,7 +2,7 @@
 // Copyright (C) 2016-2022 Aurora Wright, TuxSH
 //! What the menu shows around its entries: version, time and battery.
 
-use core::fmt::{self, Display, Formatter};
+use core::fmt::Display;
 
 use ctru_services::gsplcd::GspLcd;
 use ctru_services::mcuhwc::McuHwc;
@@ -10,6 +10,7 @@ use ctru_sys::sync::Mutex;
 use ctru_sys::{Horizon, Result, ResultCode, os, tls};
 use luma_abi::svc::SystemInfo;
 use luma_config::McuFlags;
+use luma_ini::Build;
 
 use crate::canvas::{Canvas, Color, HEIGHT, SPACING_X, WIDTH};
 use crate::format::{CalendarTime, Text};
@@ -68,13 +69,8 @@ pub(crate) fn open_mcu() -> Result<McuHwc<Horizon>> {
     if !system.has_service("mcu::HWC") {
         return Err(NOT_FOUND);
     }
-    McuHwc::open(&system.srv).or_else(|_| {
-        let session = luma_svc::steal_client_session(c"mcu::HWC")?;
-        // SAFETY: the requests of the client only carry addresses that it borrows.
-        #[allow(unsafe_code)]
-        let session = unsafe { ctru_services::Session::from_handle(session) };
-        Ok(McuHwc::from_session(session))
-    })
+    McuHwc::open(&system.srv)
+        .or_else(|_| system::share_session(c"mcu::HWC").map(McuHwc::from_session))
 }
 
 #[doc(alias = "menuUpdateMcuInfo")]
@@ -122,36 +118,12 @@ pub(crate) fn read_screen_types() {
     CONSOLE.lock().screen_types = types;
 }
 
-/// The version as the menu and the settings file show it.
-pub(crate) struct Version {
-    /// As in [`SystemInfo::VERSION`].
-    pub version: u32,
-    /// `None` in releases.
-    pub commit: Option<u32>,
-}
-
-impl Version {
-    pub fn current() -> Self {
-        let is_release = system::info(SystemInfo::IS_RELEASE) != 0;
-        let commit = system::info(SystemInfo::COMMIT_HASH) as u32;
-        Self {
-            version: system::info(SystemInfo::VERSION) as u32,
-            commit: (!is_release).then_some(commit),
-        }
-    }
-}
-
-impl Display for Version {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let [major, minor, build, _] = self.version.to_be_bytes();
-        write!(f, "Luma3DS v{major}.{minor}")?;
-        if build != 0 {
-            write!(f, ".{build}")?;
-        }
-        match self.commit {
-            Some(commit) => write!(f, "-{commit:08x}"),
-            None => Ok(()),
-        }
+pub(crate) fn build() -> Build {
+    let [major, minor, build, _] = (system::info(SystemInfo::VERSION) as u32).to_be_bytes();
+    Build {
+        version: (major, minor, build),
+        commit_hash: system::info(SystemInfo::COMMIT_HASH) as u32,
+        is_release: system::info(SystemInfo::IS_RELEASE) != 0,
     }
 }
 
@@ -164,7 +136,8 @@ pub(crate) fn draw(canvas: &mut Canvas, battery: Result<Battery>) {
     }
     let fahrenheit = settings::mcu_flags().contains(McuFlags::FAHRENHEIT);
     draw_battery(canvas, battery.ok(), fahrenheit);
-    canvas.print(10, BOTTOM_LINE, Color::TITLE, Version::current());
+    let version = format_args!("Luma3DS {}", build());
+    canvas.print(10, BOTTOM_LINE, Color::TITLE, version);
 }
 
 fn draw_top_right(canvas: &mut Canvas, text: impl Display) {

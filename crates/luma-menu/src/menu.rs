@@ -13,7 +13,7 @@ use luma_module::require;
 use crate::canvas::{Canvas, Color, SPACING_Y};
 use crate::overlay::{self, Overlay};
 use crate::tasks::SYSTEM_CORE;
-use crate::{input, settings, status, system};
+use crate::{config_file, input, new_3ds, settings, status, system};
 
 /// A list of entries.
 #[derive(Debug)]
@@ -257,6 +257,10 @@ fn run(main: &Main) {
     while !SERVICES.iter().all(|name| system.has_service(name)) {
         svc::sleep_thread(250_000_000);
     }
+    new_3ds::start();
+    new_3ds::update();
+    // The console may have started before this thread.
+    settings::restore();
     input::start();
     status::read_screen_types();
 
@@ -271,7 +275,12 @@ fn run(main: &Main) {
             && !system::is_menu_blocked()
             && let Some(overlay) = Overlay::open()
         {
+            new_3ds::update();
             show(&overlay, main.root);
+        }
+        if settings::take_save_request() {
+            // The user has not asked for it, so there is nothing to show.
+            let _ = config_file::save();
         }
     }
 }

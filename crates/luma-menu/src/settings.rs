@@ -10,7 +10,7 @@ use ctru_sys::sync::Mutex;
 use luma_abi::svc::SystemInfo;
 use luma_config::{DEFAULT_MENU_COMBO, McuFlags, PercentOverride, REGISTER_OFFSET};
 
-use crate::system;
+use crate::{filters, system, system_config};
 
 static MENU_COMBO: AtomicU32 = AtomicU32::new(DEFAULT_MENU_COMBO);
 static TIME_ZONE_OFFSET: AtomicI16 = AtomicI16::new(0);
@@ -88,6 +88,21 @@ pub fn set_plugin_loader_enabled(is_enabled: bool) {
 #[doc(alias = "LumaConfig_RequestSaveSettings")]
 pub fn request_save() {
     SAVE_REQUESTED.store(true, Release);
+}
+
+/// Whether somebody asked for that since the last call.
+pub(crate) fn take_save_request() -> bool {
+    SAVE_REQUESTED.swap(false, AcqRel)
+}
+
+/// Applies settings again that the system resets while the console is closed.
+#[doc(alias = "handleShellOpened")]
+pub fn restore() {
+    // `gsp` exists once it has started the GPU. Its registers must not be used before.
+    if system::get().has_service("gsp::Gpu") {
+        filters::restore();
+    }
+    system_config::restore();
 }
 
 pub fn mcu() -> McuSettings {

@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 use core::fmt::{self, Display, Formatter};
+use core::ops::Range;
 use core::ptr;
 use core::slice;
 
@@ -208,12 +209,14 @@ impl ProcessMemory {
         }
     }
 
-    /// Writes everything to `file`.
-    pub fn save(&self, file: &mut LumaFile) -> Result {
-        let data = ptr::with_exposed_provenance(self.address as usize);
+    /// Writes a range to `file`.
+    pub fn save(&self, range: Range<u32>, file: &mut LumaFile) -> Result {
+        assert!(range.start <= range.end && range.end <= self.size);
+        let data = ptr::with_exposed_provenance((self.address + range.start) as usize);
+        let size = (range.end - range.start) as usize;
         // SAFETY: the range is mapped. The process may change it, but the slice only goes to the
         // kernel, which gives the pages to the file service. Nothing here reads them.
-        file.write(unsafe { slice::from_raw_parts(data, self.size as usize) })
+        file.write(unsafe { slice::from_raw_parts(data, size) })
     }
 
     /// Offset of the first place from `start` on that has these bytes.

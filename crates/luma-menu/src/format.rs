@@ -4,6 +4,8 @@
 
 use core::fmt::{self, Display, Formatter, Write};
 
+use luma_ini::KEY_NAMES;
+
 /// A number with up to six decimal places, rounded.
 #[doc(alias = "floatToString")]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,42 +71,8 @@ pub struct Combo(pub u32);
 
 impl Display for Combo {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        const NAMES: [&str; 32] = [
-            "A",
-            "B",
-            "Select",
-            "Start",
-            "Right",
-            "Left",
-            "Up",
-            "Down",
-            "R",
-            "L",
-            "X",
-            "Y",
-            "?",
-            "?",
-            "ZL",
-            "ZR",
-            "?",
-            "?",
-            "?",
-            "?",
-            "Touch",
-            "?",
-            "?",
-            "?",
-            "CStick Right",
-            "CStick Left",
-            "CStick Up",
-            "CStick Down",
-            "CPad Right",
-            "CPad Left",
-            "CPad Up",
-            "CPad Down",
-        ];
         let mut separator = "";
-        for (bit, name) in NAMES.iter().enumerate().rev() {
+        for (bit, name) in KEY_NAMES.iter().enumerate().rev() {
             if self.0 >> bit & 1 != 0 {
                 write!(f, "{separator}{name}")?;
                 separator = "+";

@@ -8,7 +8,7 @@ use ctru_ipc::Request;
 use ctru_services::Session;
 use ctru_services::ac::Ac;
 use ctru_services::ndm::{ExclusiveState, NdmU};
-use ctru_services::soc::Soc;
+use ctru_services::soc::{Error, Soc};
 use ctru_sys::svc::{self, Permission};
 use ctru_sys::sync::Mutex;
 use ctru_sys::{Handle, Horizon, Result, ResultCode};
@@ -152,6 +152,16 @@ impl State {
         {
             self.connection = None;
         }
+    }
+}
+
+/// The code that stands for a failed socket call.
+pub(crate) fn socket_code(error: Error) -> ResultCode {
+    const FAILED: ResultCode = ResultCode(-1);
+
+    match error {
+        Error::Service(code) => code,
+        _ => FAILED,
     }
 }
 

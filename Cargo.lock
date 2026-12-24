@@ -297,6 +297,7 @@ dependencies = [
 name = "luma-menu"
 version = "0.1.0"
 dependencies = [
+ "bitflags",
  "bytemuck",
  "ctru-ipc",
  "ctru-services",
@@ -304,6 +305,7 @@ dependencies = [
  "libm",
  "luma-abi",
  "luma-config",
+ "luma-ini",
  "luma-mmio",
  "luma-module",
  "luma-svc",

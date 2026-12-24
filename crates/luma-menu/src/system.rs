@@ -2,15 +2,17 @@
 // Copyright (C) 2016-2025 Aurora Wright, TuxSH
 //! What all threads of Rosalina share: services that stay open, and what the system is about to do.
 
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 
+use ctru_services::Session;
 use ctru_services::fs::Fs;
 use ctru_services::pmapp::PmApp;
 use ctru_services::pmdbg::PmDbg;
 use ctru_services::srv::Srv;
 use ctru_sys::svc::{self, ResetType};
 use ctru_sys::sync::OnceLock;
-use ctru_sys::{Handle, Horizon, RawHandle, tls};
+use ctru_sys::{Handle, Horizon, RawHandle, Result, tls};
 use luma_abi::svc::{KernelState, New3dsInfo, RosalinaState, SystemInfo};
 use luma_module::{connect_srv, require};
 
@@ -105,6 +107,15 @@ pub fn block_menu(value: u32) {
 
 pub(crate) fn is_menu_blocked() -> bool {
     MENU_BLOCKS.load(Acquire) != 0
+}
+
+/// Another handle to a session that some process has with the service `name`, because services have
+/// only few of them.
+#[allow(unsafe_code)]
+pub(crate) fn share_session(name: &CStr) -> Result<Session<Horizon>> {
+    let session = luma_svc::steal_client_session(name)?;
+    // SAFETY: the requests of the clients only carry addresses that they borrow.
+    Ok(unsafe { Session::from_handle(session) })
 }
 
 /// One value from the kernel extension. These always exist.

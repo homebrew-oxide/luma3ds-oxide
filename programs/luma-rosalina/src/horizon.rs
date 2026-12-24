@@ -5,7 +5,8 @@
 use ctru_services::ptmsysm::{NotificationId, PtmSysm};
 use luma_menu::menu::{self, Item, Main, Menu};
 use luma_menu::{
-    about, filters, input, network, power, process_list, screenshot, settings, sleep, system, tasks,
+    about, config_file, filters, input, input_redirection, miscellaneous, network, new_3ds, power,
+    process_list, screenshot, settings, sleep, system, system_config, tasks,
 };
 use luma_module::require;
 use luma_module::services::{self, Handler, Message, TERMINATE};
@@ -16,9 +17,13 @@ static MENU: Menu = Menu {
     items: &[
         screenshot::ITEM,
         filters::ITEM,
+        new_3ds::ITEM,
         Item::run("Process list", |overlay| {
             process_list::show(overlay, || None)
         }),
+        system_config::ITEM,
+        miscellaneous::ITEM,
+        config_file::SAVE_ITEM,
         power::HOME_ITEM,
         power::POWER_ITEM,
         about::SYSTEM_ITEM,
@@ -80,15 +85,17 @@ impl Handler for Rosalina {
             SHELL_OPENED | SHELL_CLOSED => {
                 let is_closed = id == SHELL_CLOSED;
                 sleep::set_closed(is_closed);
-                // `gsp` exists once it has started the GPU. Its registers must not be used before.
-                if !is_closed && system::get().has_service("gsp::Gpu") {
-                    filters::restore();
+                if !is_closed {
+                    settings::restore();
                 }
                 system::set_should_close(is_closed);
             }
             BEFORE_TERMINATION => {
                 network::release_connection(true);
+                let _ = input_redirection::stop(100_000_000);
+                system_config::disconnect();
                 input::stop();
+                new_3ds::stop();
                 system::terminate();
             }
             _ => handle_sleep(NotificationId(id)),

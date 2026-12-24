@@ -13,6 +13,7 @@ use ctru_sys::svc;
 use ctru_sys::sync::Mutex;
 use luma_abi::svc::{RosalinaState, SystemInfo};
 use luma_config::{McuFlags, ScreenFilter};
+use luma_ini::FloatFilter;
 
 use crate::canvas::{Canvas, Color, SPACING_X, SPACING_Y};
 use crate::display::{self, Panel};
@@ -174,6 +175,23 @@ pub fn load() {
         }
     }
     STATE.lock().filters = filters;
+}
+
+/// The filters of the top and the bottom screen for the settings file. The second parts have the
+/// values for the colors.
+pub(crate) fn saved() -> [(ScreenFilter, FloatFilter); 2] {
+    STATE.lock().filters.map(|filter| {
+        let settings = ScreenFilter {
+            temperature: filter.temperature,
+            invert: filter.is_inverted.into(),
+            ..ScreenFilter::default()
+        };
+        let colors = FloatFilter {
+            gamma: filter.gamma,
+            contrast: filter.contrast,
+        };
+        (settings, colors)
+    })
 }
 
 /// Shows the filters again after the console was closed. The menu must not be open.

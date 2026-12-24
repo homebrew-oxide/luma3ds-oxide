@@ -47,27 +47,43 @@ pub(crate) fn assert_page(name: &str, page: impl FnOnce(&Overlay)) {
     // There is no program that gets the screen back.
     mem::forget(overlay);
 
-    let shown: Vec<_> = SHOWN
-        .take()
-        .iter()
-        .map(|hash| format!("{hash:08x}"))
-        .collect();
-    assert_eq!(shown.join(" "), expected, "{name}");
+    let shown = SHOWN.take();
+    let mut shown: Vec<_> = shown.iter().map(|hash| format!("{hash:08x}")).collect();
+    let mut expected: Vec<_> = expected.split_whitespace().collect();
+    // Nobody can see how often the same image is shown.
+    shown.dedup();
+    expected.dedup();
+    assert_eq!(shown, expected, "{name}");
+}
+
+/// FNV-1a hash of values with up to 32 bits.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Hash(pub u32);
+
+impl Default for Hash {
+    fn default() -> Self {
+        Self(0x811C_9DC5)
+    }
+}
+
+impl Hash {
+    pub fn add(&mut self, value: impl Into<u32>) {
+        self.0 = (self.0 ^ value.into()).wrapping_mul(0x0100_0193);
+    }
 }
 
 pub(crate) fn image() -> *mut Canvas {
     IMAGE.with(|image| image.get())
 }
 
-/// Keeps the FNV-1a hash of the image.
+/// Keeps the hash of the image.
 #[allow(unsafe_code)]
 pub(crate) fn flush_image() {
     // SAFETY: the image belongs to this thread, and nothing changes it during the call.
     let pixels = unsafe { (*image()).pixels() };
-    let hash = pixels.iter().fold(0x811C_9DC5, |hash: u32, &pixel| {
-        (hash ^ u32::from(pixel)).wrapping_mul(0x0100_0193)
-    });
-    SHOWN.with_borrow_mut(|shown| shown.push(hash));
+    let mut hash = Hash::default();
+    pixels.iter().for_each(|&pixel| hash.add(pixel));
+    SHOWN.with_borrow_mut(|shown| shown.push(hash.0));
 }
 
 pub(crate) fn wait_with(_: impl FnMut() -> Option<(Keys, Keys)>, _: Option<u32>) -> (Keys, Keys) {

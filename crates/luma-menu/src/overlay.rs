@@ -125,20 +125,22 @@ impl Overlay {
         }
     }
 
+    /// Shows what `draw` draws on top of what is there.
+    pub fn draw(&self, draw: impl FnOnce(&mut Canvas)) {
+        let mut screen = self.lock();
+        draw(&mut screen);
+        screen.flush();
+    }
+
     /// Clears the screen.
     pub fn clear(&self) {
-        let mut screen = self.lock();
-        screen.clear();
-        screen.flush();
+        self.draw(Canvas::clear);
     }
 
     /// Shows what `draw` draws until B is pressed. Other keys make it draw again.
     pub fn show(&self, mut draw: impl FnMut(&mut Canvas)) {
         loop {
-            let mut screen = self.lock();
-            draw(&mut screen);
-            screen.flush();
-            drop(screen);
+            self.draw(&mut draw);
             if input::wait().contains(Keys::B) || system::should_close() {
                 return;
             }
@@ -194,10 +196,10 @@ impl Screen<'_> {
 
     /// Shows the image of the program for as long as `task` runs. [`allocate`] works meanwhile. The
     /// overlay is empty afterwards.
-    pub(crate) fn with_program_image<T>(&mut self, task: impl FnOnce() -> T) -> T {
+    pub(crate) fn with_program_image<T>(&mut self, task: impl FnOnce(&mut State) -> T) -> T {
         self.state.hide();
         luma_svc::flush_data_cache();
-        let result = task();
+        let result = task(&mut self.state);
         luma_svc::flush_data_cache();
         // Without the memory there is no way to go on. It was free a moment ago.
         luma_module::require(self.state.show());

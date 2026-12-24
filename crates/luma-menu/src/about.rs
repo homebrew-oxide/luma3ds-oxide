@@ -104,3 +104,23 @@ fn draw_speed(canvas: &mut Canvas, y: u32, name: &str, info: Result<SdMmcSpeedIn
     let text = format_args!("{name} speed: HS={is_fast} {clock}kHz\n");
     canvas.print(10, y, Color::WHITE, text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_page;
+
+    #[test]
+    fn pages_look_like_the_original() {
+        let console = status::Console {
+            mcu_version: Some((3, 9)),
+            mcu_info: Some([0, 3, 7, 0, 0, 0, 0, 0, 0, 2]),
+            screen_types: Some(["IPS", "TN"]),
+        };
+        let kernel = os::SystemVersion::new(2, 58, 0);
+        assert_page("system_info", |overlay| {
+            overlay.show(|canvas| draw_system_info(canvas, kernel, &console));
+        });
+        assert_page("credits", |overlay| overlay.show(draw_credits));
+    }
+}

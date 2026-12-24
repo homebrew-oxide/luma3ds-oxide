@@ -41,7 +41,7 @@ const fn milliseconds(ticks: u64) -> u32 {
 #[doc(alias = "RosalinaMenu_TakeScreenshot")]
 fn take(overlay: &Overlay) {
     let mut times = Times::default();
-    let result = overlay.lock().with_program_image(|| save_all(&mut times));
+    let result = overlay.lock().with_program_image(|_| save_all(&mut times));
     overlay.show(|screen| {
         screen.print(10, 10, Color::TITLE, "Screenshot");
         match result {

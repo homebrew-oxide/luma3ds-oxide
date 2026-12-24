@@ -75,3 +75,15 @@ fn power_off_or_reboot(overlay: &Overlay) {
         None => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_page;
+
+    #[test]
+    fn pages_look_like_the_original() {
+        assert_page("home", return_to_home_menu);
+        assert_page("power", power_off_or_reboot);
+    }
+}

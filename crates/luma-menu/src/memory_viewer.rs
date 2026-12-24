@@ -76,7 +76,7 @@ impl Memory for ProcessMemory {
     }
 
     fn save(&self, file: &mut LumaFile) -> Result {
-        self.save(file)
+        self.save(0..self.size(), file)
     }
 }
 

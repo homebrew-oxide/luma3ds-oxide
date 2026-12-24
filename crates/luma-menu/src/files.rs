@@ -26,10 +26,14 @@ pub fn archive() -> ArchiveId {
 
 /// Creates folders, each inside of the one before. They may exist already.
 pub fn create_folders(paths: &[&CStr]) -> Result {
+    create_folders_in(archive(), paths)
+}
+
+pub(crate) fn create_folders_in(archive: ArchiveId, paths: &[&CStr]) -> Result {
     const ALREADY_EXISTS: ResultCode = ResultCode(0xC820_44BE_u32 as i32);
 
     let fs = &system::get().fs;
-    let archive = fs.open_archive(archive(), Path::EMPTY)?;
+    let archive = fs.open_archive(archive, Path::EMPTY)?;
     paths.iter().try_for_each(|path| {
         match fs.create_directory(archive.raw(), Path::ascii(path), Attributes::empty()) {
             Err(ALREADY_EXISTS) => Ok(()),
@@ -64,7 +68,11 @@ impl LumaFile {
 
     /// Opens a file to write to. Its old content stays until it is written over.
     pub fn create(path: impl Display) -> Result<Self> {
-        Self::open(path, OpenFlags::CREATE | OpenFlags::WRITE)
+        Self::create_in(archive(), path)
+    }
+
+    pub(crate) fn create_in(archive: ArchiveId, path: impl Display) -> Result<Self> {
+        Self::open_from(archive, path, OpenFlags::CREATE | OpenFlags::WRITE)
     }
 
     #[doc(alias = "IFile_GetSize")]
