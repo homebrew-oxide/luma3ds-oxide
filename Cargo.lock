@@ -260,6 +260,10 @@ dependencies = [
 [[package]]
 name = "luma-ini"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "luma-config",
+]
 
 [[package]]
 name = "luma-k11"
@@ -297,6 +301,15 @@ dependencies = [
 [[package]]
 name = "luma-menu9"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "luma-abi",
+ "luma-arm9-hw",
+ "luma-config",
+ "luma-headers",
+ "luma-ini",
+ "luma-screen9",
+]
 
 [[package]]
 name = "luma-mmio"
@@ -362,6 +375,11 @@ dependencies = [
 [[package]]
 name = "luma-screen9"
 version = "0.1.0"
+dependencies = [
+ "luma-abi",
+ "luma-arm9-hw",
+ "luma-mmio",
+]
 
 [[package]]
 name = "luma-sdmmc"

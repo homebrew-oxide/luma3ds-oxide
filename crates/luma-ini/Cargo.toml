@@ -8,6 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bytemuck.workspace = true
+luma-config.workspace = true
 
 [lints]
 workspace = true
