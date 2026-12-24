@@ -405,17 +405,22 @@ impl Platform for Console {
         let (address, class) = luma_svc::translate_handle(raw).unwrap_or_default();
         let is_process = luma_svc::handle_info(raw, HandleInfo::ClassToken) == Ok(PROCESS);
         let owner = luma_svc::handle_info(raw, HandleInfo::Owner);
-        HandleDescription {
+        let mut description = HandleDescription {
             address,
             class,
             references: (svc::handle_info(raw, REFERENCES).unwrap_or(1) as u32).wrapping_sub(1),
             service: self.service_name(handle),
-            process: is_process.then(|| self.process_name(handle)),
-            owner: owner.ok().map(|owner| {
-                let owner = Handle::new(Horizon, RawHandle(owner as u32));
-                self.process_name(&owner)
-            }),
+            process: None,
+            owner: None,
+        };
+        if is_process {
+            description.process = Some(self.process_name(handle));
         }
+        if let Ok(owner) = owner {
+            let owner = Handle::new(Horizon, RawHandle(owner as u32));
+            description.owner = Some(self.process_name(&owner));
+        }
+        description
     }
 
     fn service_name(&self, session: &Handle) -> [u8; 12] {

@@ -54,6 +54,8 @@ enum Errno {
     Invalid = 22,
     /// The connection is of no use any more and has to be closed. This one is not sent.
     Closed = 128,
+    /// The client already got a text that says what is wrong. This one is not sent either.
+    Answered = 129,
     /// `EILSEQ`, for packets that make no sense.
     Malformed = 138,
 }

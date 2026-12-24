@@ -523,11 +523,11 @@ impl<P: Platform> Server<P> {
             session.flags &= Flags::CONNECTION;
             reply = session.finish_detaching();
         }
-        if let Err(error) = reply
-            && error != Errno::Closed
-        {
-            reply = self.session(platform, &mut context).reply_error(error);
-        }
+        reply = match reply {
+            Err(Errno::Answered) => Ok(()),
+            Ok(()) | Err(Errno::Closed) => reply,
+            Err(error) => self.session(platform, &mut context).reply_error(error),
+        };
 
         if context.state == State::Detaching {
             if !context.flags.contains(Flags::EXTENDED_REMOTE) {

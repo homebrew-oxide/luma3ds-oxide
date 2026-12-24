@@ -160,10 +160,9 @@ impl<P: Platform> Context<P> {
 
     /// Reads one thread of the debugged process.
     #[doc(alias = "GDB_ParseDecodeSingleThreadId")]
-    fn parse_own_thread(&self, text: Request<'_>) -> Result<u32, Errno> {
-        let (process, thread, _) = self.parse_thread(text, 0)?;
-        let is_valid = process == self.process && thread != 0;
-        is_valid.then_some(thread).ok_or(Errno::Malformed)
+    fn parse_own_thread(&self, text: Request<'_>) -> Option<u32> {
+        let (process, thread, _) = self.parse_thread(text, 0).ok()?;
+        (process == self.process && thread != 0).then_some(thread)
     }
 }
 
@@ -249,7 +248,8 @@ impl<P: Platform> Session<'_, P> {
     /// `T` asks whether a thread is alive.
     #[doc(alias = "GDB_HandleIsThreadAlive")]
     pub fn check_thread(&mut self, request: Request<'_>) -> Reply {
-        let thread = self.parse_own_thread(request)?;
+        let thread = self.parse_own_thread(request);
+        let thread = thread.ok_or(Errno::Malformed)?;
         if !self.is_alive(thread) {
             return Err(Errno::NotPermitted);
         }
@@ -332,10 +332,12 @@ impl<P: Platform> Session<'_, P> {
     /// `qThreadExtraInfo` describes a thread for the user.
     #[doc(alias = "GDB_HandleQueryThreadExtraInfo")]
     pub fn query_thread_info(&mut self, request: Request<'_>) -> Reply {
-        let thread = self.parse_own_thread(request)?;
+        let thread = self.parse_own_thread(request);
+        let thread = thread.ok_or(Errno::Malformed)?;
         let local_storage = self.threads.local_storage(thread).unwrap_or(0);
-        let packet = self.packet.start_output();
-        packet.format(format_args!("TLS: 0x{local_storage:08x}"));
+        self.packet
+            .start_output()
+            .format(format_args!("TLS: 0x{local_storage:08x}"));
         // The kernel does not tell some of these for each thread.
         let mask = self.thread_parameter(thread, DebugThreadParameter::SchedulingMaskLow);
         if let Some(mask) = mask {

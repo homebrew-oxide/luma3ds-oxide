@@ -250,14 +250,13 @@ impl<'s, P: Platform> Session<'s, P> {
             Err(error) => return self.reply_file_error(error),
         };
         let size = escaped_part(data);
-        let packet = self.packet.start();
-        packet.format(format_args!("F{size:08x};"));
+        let mut packet = self.packet.start().format(format_args!("F{size:08x};"));
         for &(mut byte) in &data[..size] {
             if is_special(byte) {
-                packet.push(b"}");
+                packet = packet.push(b"}");
                 byte ^= 0x20;
             }
-            packet.push(&[byte]);
+            packet = packet.push(&[byte]);
         }
         self.send_packet()
     }
@@ -302,9 +301,9 @@ impl<'s, P: Platform> Session<'s, P> {
         });
         match result {
             Ok(()) => {
-                let packet = self.packet.start();
+                let mut packet = self.packet.start();
                 for _ in 0..(3 + DESCRIPTION) / 3 {
-                    packet.push(b"F0;");
+                    packet = packet.push(b"F0;");
                 }
                 packet.push(&b"F0;"[..(3 + DESCRIPTION) % 3]);
                 self.send_packet()

@@ -8,7 +8,7 @@ use crate::Errno;
 use crate::context::{Flags, Session};
 use crate::platform::Platform;
 use crate::request::{BUFFER_SIZE, Request};
-use crate::text::append;
+use crate::text::{append, until_zero};
 
 /// Longest content of a packet.
 pub(crate) const CONTENT_SIZE: usize = BUFFER_SIZE - 4;
@@ -63,33 +63,43 @@ impl Packet {
         self
     }
 
-    pub fn push(&mut self, data: &[u8]) {
+    // This and the next ones return the packet, because calls in a chain take less code.
+    pub fn push(&mut self, data: &[u8]) -> &mut Self {
         if append(&mut self.bytes[..=CONTENT_SIZE], &mut self.len, data).is_err() {
             self.is_too_long = true;
         }
+        self
     }
 
     #[doc(alias = "GDB_EncodeHex")]
     #[inline(never)]
-    pub fn push_hex(&mut self, data: &[u8]) {
+    pub fn push_hex(&mut self, data: &[u8]) -> &mut Self {
         for &byte in data {
             self.push(&hex_digits(byte));
         }
+        self
     }
 
     /// Adds text that is for the user or not, depending on the start.
     #[inline(never)]
-    pub fn push_text(&mut self, text: &[u8]) {
+    pub fn push_text(&mut self, text: &[u8]) -> &mut Self {
         // Four less than what there is room for, like in the original.
         const END: usize = 1 + CONTENT_SIZE - 4;
 
         if !self.is_output {
-            self.push(text);
+            self.push(text)
         } else if self.len + 2 * text.len() > END {
             self.is_too_long = true;
+            self
         } else {
-            self.push_hex(text);
+            self.push_hex(text)
         }
+    }
+
+    /// Adds a name, which ends at its first zero.
+    #[inline(never)]
+    pub fn push_name(&mut self, name: &[u8]) -> &mut Self {
+        self.push_text(until_zero(name))
     }
 
     /// How many characters there are for the user so far.
@@ -98,9 +108,10 @@ impl Packet {
     }
 
     #[inline(never)]
-    pub fn format(&mut self, content: fmt::Arguments<'_>) {
+    pub fn format(&mut self, content: fmt::Arguments<'_>) -> &mut Self {
         // This does not fail, see `write_str`.
         let _ = self.write_fmt(content);
+        self
     }
 
     /// Makes a packet with the part of `data` that the client asked for.
@@ -113,8 +124,9 @@ impl Packet {
         let rest = data.get(offset..).unwrap_or_default();
         let length = length.min(CONTENT_SIZE - 1);
         let is_last = rest.is_empty() || (!ends_empty && length >= rest.len());
-        self.start().push(if is_last { b"l" } else { b"m" });
-        self.push(&rest[..length.min(rest.len())]);
+        self.start()
+            .push(if is_last { b"l" } else { b"m" })
+            .push(&rest[..length.min(rest.len())]);
     }
 
     fn finish(&mut self) {
@@ -271,8 +283,7 @@ impl<P: Platform> Session<'_, P> {
     /// Sends bytes as hexadecimal digits after `start`.
     #[inline(never)]
     pub fn reply_hex(&mut self, start: &[u8], data: &[u8]) -> Reply {
-        self.packet.start().push(start);
-        self.packet.push_hex(data);
+        self.packet.start().push(start).push_hex(data);
         self.send_packet()
     }
 

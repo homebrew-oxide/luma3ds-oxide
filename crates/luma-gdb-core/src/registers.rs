@@ -50,7 +50,10 @@ impl Location {
 }
 
 /// Writes the registers as stop replies have them, with a number for each.
-pub(crate) fn push_numbered(packet: &mut Packet, registers: &Registers) {
+pub(crate) fn push_numbered<'a>(
+    mut packet: &'a mut Packet,
+    registers: &Registers,
+) -> &'a mut Packet {
     let mut words = &registers[..];
     for number in 0..=0x2b {
         let size = match number {
@@ -60,16 +63,17 @@ pub(crate) fn push_numbered(packet: &mut Packet, registers: &Registers) {
         };
         let register;
         (register, words) = words.split_at(size);
-        packet.format(format_args!("{number:x}:"));
-        push_words(packet, register);
-        packet.push(b";");
+        packet = packet.format(format_args!("{number:x}:"));
+        packet = push_words(packet, register).push(b";");
     }
+    packet
 }
 
-fn push_words(packet: &mut Packet, words: &[u32]) {
+fn push_words<'a>(mut packet: &'a mut Packet, words: &[u32]) -> &'a mut Packet {
     for word in words {
-        packet.push_hex(&word.to_le_bytes());
+        packet = packet.push_hex(&word.to_le_bytes());
     }
+    packet
 }
 
 /// Takes registers from their bytes.

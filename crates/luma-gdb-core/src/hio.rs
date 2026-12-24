@@ -82,8 +82,7 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_SendCurrentHioRequest")]
     pub fn send_hio(&mut self) -> Reply {
         let Context { hio, packet, .. } = &mut *self.context;
-        packet.start().push(b"F");
-        packet.push(hio.name());
+        let mut packet = packet.start().push(b"F").push(hio.name());
         let mut size_offset = STRING_SIZES;
         for (index, kind) in hio.format().iter().enumerate() {
             let offset = PARAMETERS + 8 * index;
@@ -93,9 +92,9 @@ impl<P: Platform> Session<'_, P> {
                 b'l' | b'L' => value |= u64::from(hio.word(offset + 4)) << 32,
                 _ => continue,
             }
-            packet.format(format_args!(",{value:x}"));
+            packet = packet.format(format_args!(",{value:x}"));
             if *kind == b's' {
-                packet.format(format_args!("/{:x}", hio.word(size_offset)));
+                packet = packet.format(format_args!("/{:x}", hio.word(size_offset)));
                 size_offset += 4;
             }
         }

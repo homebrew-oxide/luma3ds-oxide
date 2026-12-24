@@ -13,10 +13,7 @@ use crate::{FIRST_PORT, PROCESSES};
 pub(crate) type Command<'s, P> = fn(&mut Session<'s, P>, Request<'_>) -> Reply;
 
 /// Finds a command by its name.
-pub(crate) fn find<'s, P: Platform>(
-    commands: &[(&str, Command<'s, P>)],
-    name: &[u8],
-) -> Option<Command<'s, P>> {
+pub(crate) fn find<T: Copy>(commands: &[(&str, T)], name: &[u8]) -> Option<T> {
     let mut commands = commands.iter();
     let command = commands.find(|(known, _)| known.as_bytes() == name);
     command.map(|&(_, command)| command)

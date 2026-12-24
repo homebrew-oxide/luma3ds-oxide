@@ -305,21 +305,22 @@ impl<P: Platform> Session<'_, P> {
         let mut registers = NO_REGISTERS;
         let result = self.read_thread(thread, ThreadContextFlags::ALL, &mut registers);
         let core = self.thread_parameter(thread, DebugThreadParameter::CreatorProcessor);
-        let packet = self.packet.start();
-        packet.format(format_args!("T{signal:02x}thread:{id};"));
+        let mut packet = self
+            .packet
+            .start()
+            .format(format_args!("T{signal:02x}thread:{id};"));
         if result.is_ok() {
             if let Some(core) = core {
-                packet.format(format_args!("core:{core:x};"));
+                packet = packet.format(format_args!("core:{core:x};"));
             }
-            push_numbered(packet, &registers);
+            packet = push_numbered(packet, &registers);
         }
         packet.format(reason);
         self.send_packet()
     }
 
     fn reply_end(&mut self, end: ProcessEnd) -> Reply {
-        let packet = self.context.packet.start();
-        packet.push(match end {
+        let packet = self.context.packet.start().push(match end {
             ProcessEnd::Exited => b"W00",
             ProcessEnd::Terminated => b"X0f",
         });

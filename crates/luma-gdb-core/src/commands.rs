@@ -12,7 +12,6 @@ use crate::platform::Platform;
 use crate::query::{Command, find};
 use crate::registers::{CPSR, IS_THUMB, NO_REGISTERS, PC, R0, R12};
 use crate::request::{Base, Request, is_space};
-use crate::text::until_zero;
 use crate::{Errno, HandleDescription};
 
 const INVALID_PROCESS: &str = "Invalid process (wtf?)\n";
@@ -33,15 +32,12 @@ const THUMB_CALL: u32 = 0xdf00;
 const INDIRECT_CALL: u32 = 0xfe;
 
 /// Reads one number, with nothing but spaces after it.
-fn single_number(request: Request<'_>) -> Result<u32, Errno> {
-    let (value, len) = request
-        .number(Base::Any, u32::MAX.into())
-        .ok_or(Errno::Malformed)?;
+/// Reads the only argument of a command.
+fn single_number(request: Request<'_>) -> Option<u32> {
+    let (value, len) = request.number(Base::Any, u32::MAX.into())?;
     let mut rest = request.text()[len..].iter();
-    if request.is_empty() || !rest.all(|&byte| is_space(byte)) {
-        return Err(Errno::Malformed);
-    }
-    Ok(value as u32)
+    let is_valid = !request.is_empty() && rest.all(|&byte| is_space(byte));
+    is_valid.then_some(value as u32)
 }
 
 impl<'s, P: Platform> Session<'s, P> {
@@ -90,6 +86,18 @@ impl<'s, P: Platform> Session<'s, P> {
         self.reply_hex(b"", text.as_bytes())
     }
 
+    /// Shows why a command does not work.
+    #[inline(never)]
+    fn fail(&mut self, text: &str) -> Errno {
+        self.show(text).err().unwrap_or(Errno::Answered)
+    }
+
+    #[inline(never)]
+    fn open_process(&mut self) -> Result<P::Handle, Errno> {
+        let process = self.platform.open_process(self.process);
+        process.map_err(|_| self.fail(INVALID_PROCESS))
+    }
+
     fn reply_code(&mut self, code: ResultCode) -> Reply {
         self.reply_output(format_args!("An error occured: {:08X}\n", code.0))
     }
@@ -108,9 +116,7 @@ impl<'s, P: Platform> Session<'s, P> {
         let physical = if address >= SYSTEM {
             self.platform.physical_address(address).unwrap_or(0)
         } else {
-            let Ok(process) = self.platform.open_process(self.process) else {
-                return self.show(INVALID_PROCESS);
-            };
+            let process = self.open_process()?;
             match self.platform.physical_address_in(&process, address) {
                 Ok(physical) => physical,
                 Err(code) => return self.reply_code(code),
@@ -132,27 +138,15 @@ impl<'s, P: Platform> Session<'s, P> {
         if thread == 0 {
             return self.show("Cannot run this command without a selected thread.\n");
         }
-        match self.sync_request(thread) {
-            Ok((name, header, address)) => {
-                let packet = self.packet.start_output();
-                packet.push_text(until_zero(&name));
-                packet.format(format_args!(" 0x{header:x}, 0x{address:08x}\n"));
-                self.send_packet()
-            }
-            Err(message) => self.show(message),
-        }
-    }
-
-    /// Name of the service, first word of the request and address of the request.
-    fn sync_request(&self, thread: u32) -> Result<([u8; 12], u32, u32), &'static str> {
-        let process = self.platform.open_process(self.process);
-        let process = process.map_err(|_| INVALID_PROCESS)?;
+        let process = self.open_process()?;
         let mut registers = NO_REGISTERS;
-        self.read_thread(thread, ThreadContextFlags::CPU_REGS, &mut registers)
-            .map_err(|_| INVALID_THREAD)?;
-        let local_storage = self.threads.local_storage(thread).ok_or(INVALID_THREAD)?;
-        let address = local_storage.wrapping_add(COMMAND_BUFFER);
-        let header = self.read_word(address, 4).ok_or(INVALID_THREAD)?;
+        let request = self
+            .read_thread(thread, ThreadContextFlags::CPU_REGS, &mut registers)
+            .ok()
+            .and_then(|()| self.threads.local_storage(thread))
+            .map(|address| address.wrapping_add(COMMAND_BUFFER))
+            .and_then(|address| Some((address, self.read_word(address, 4)?)));
+        let (address, header) = request.ok_or_else(|| self.fail(INVALID_THREAD))?;
 
         let is_thumb = registers[CPSR] & IS_THUMB != 0;
         let (size, breakpoint, call) = if is_thumb {
@@ -167,15 +161,26 @@ impl<'s, P: Platform> Session<'s, P> {
         let is_request = instruction == Some(call | SEND_SYNC_REQUEST)
             || (instruction == Some(call | INDIRECT_CALL) && registers[R12] == SEND_SYNC_REQUEST);
         if !is_request {
-            return Err(
+            return self.show(
                 "The selected thread is not currently performing a sync request (svc 0x32).\n",
             );
         }
-        let session = self.platform.copy_handle(&process, registers[R0]);
-        let session = session.map_err(|_| INVALID_HANDLE)?;
-        Ok((self.platform.service_name(&session), header, address))
+        let session = self.copy_handle(&process, registers[R0])?;
+        let name = self.platform.service_name(&session);
+        self.packet
+            .start_output()
+            .push_name(&name)
+            .format(format_args!(" 0x{header:x}, 0x{address:08x}\n"));
+        self.send_packet()
     }
 
+    #[inline(never)]
+    fn copy_handle(&mut self, process: &P::Handle, handle: u32) -> Result<P::Handle, Errno> {
+        let copy = self.platform.copy_handle(process, handle);
+        copy.map_err(|_| self.fail(INVALID_HANDLE))
+    }
+
+    #[inline(never)]
     fn read_word(&self, address: u32, size: usize) -> Option<u32> {
         let mut bytes = [0; 4];
         let debug = self.debug().ok()?;
@@ -187,13 +192,9 @@ impl<'s, P: Platform> Session<'s, P> {
 
     #[doc(alias = "GDB_HandleRemoteCommandTranslateHandle")]
     fn show_handle(&mut self, arguments: Request<'_>) -> Reply {
-        let handle = single_number(arguments)?;
-        let Ok(process) = self.platform.open_process(self.process) else {
-            return self.show(INVALID_PROCESS);
-        };
-        let Ok(handle) = self.platform.copy_handle(&process, handle) else {
-            return self.show(INVALID_HANDLE);
-        };
+        let handle = single_number(arguments).ok_or(Errno::Malformed)?;
+        let process = self.open_process()?;
+        let handle = self.copy_handle(&process, handle)?;
         let description = self.platform.describe_handle(&handle);
         push_handle(self.packet.start_output(), &description);
         self.send_packet()
@@ -207,11 +208,9 @@ impl<'s, P: Platform> Session<'s, P> {
         let class_token = if arguments.is_empty() {
             0
         } else {
-            single_number(arguments)?
+            single_number(arguments).ok_or(Errno::Malformed)?
         };
-        let Ok(process) = self.platform.open_process(self.process) else {
-            return self.show(INVALID_PROCESS);
-        };
+        let process = self.open_process()?;
         let mut handles = [0; HANDLES];
         let count = self
             .platform
@@ -221,16 +220,16 @@ impl<'s, P: Platform> Session<'s, P> {
             Ok(count) => count,
             Err(code) => return self.reply_code(code),
         };
-        let packet = self.packet.start_output();
-        packet.format(format_args!("Found {count} handles.\n"));
+        let mut packet = self.packet.start_output();
+        packet = packet.format(format_args!("Found {count} handles.\n"));
         for (index, handle) in handles.iter().take(count).enumerate() {
             if packet.output_len() >= LAST_START {
                 break;
             }
             let separator = if index % 8 == 0 { "" } else { ", " };
-            packet.format(format_args!("{separator}0x{handle:08X}"));
+            packet = packet.format(format_args!("{separator}0x{handle:08X}"));
             if index % 8 == 7 {
-                packet.push_text(b"\n");
+                packet = packet.push_text(b"\n");
             }
         }
         self.send_packet()
@@ -242,11 +241,8 @@ impl<'s, P: Platform> Session<'s, P> {
             return Err(Errno::Malformed);
         }
         let platform = self.platform;
-        let Ok(process) = platform.open_process(self.process) else {
-            return self.show(INVALID_PROCESS);
-        };
-        let packet = self.packet.start_output();
-        packet.format(format_args!(
+        let process = self.open_process()?;
+        let mut packet = self.packet.start_output().format(format_args!(
             "TTBCR = {}\nTTBR0 = 0x{:08x}\nTTBR1 =",
             platform.table_control(),
             platform.process_table(&process)
@@ -254,7 +250,7 @@ impl<'s, P: Platform> Session<'s, P> {
         for core in 0..platform.cores() {
             let separator = if core == 0 { "" } else { " /" };
             let table = platform.kernel_table(core);
-            packet.format(format_args!("{separator} 0x{table:08x}"));
+            packet = packet.format(format_args!("{separator} 0x{table:08x}"));
         }
         packet.push_text(b"\n");
         self.send_packet()
@@ -263,9 +259,7 @@ impl<'s, P: Platform> Session<'s, P> {
     #[doc(alias = "GDB_HandleRemoteCommandGetMemRegions")]
     fn show_memory_map(&mut self) -> Reply {
         let platform = self.platform;
-        let Ok(process) = platform.open_process(self.process) else {
-            return self.show(INVALID_PROCESS);
-        };
+        let process = self.open_process()?;
         let packet = self.packet.start_output();
         platform.write_memory_map(&process, CONTENT_SIZE / 2, packet)?;
         self.send_packet()
@@ -336,26 +330,25 @@ fn parse_syscalls(mut request: Request<'_>) -> Result<[u32; 8], Errno> {
 fn push_handle(packet: &mut Packet, handle: &HandleDescription) {
     let references = handle.references;
     let plural = if references == 1 { "" } else { "s" };
-    let service = until_zero(&handle.service);
 
-    packet.push_text(b"(");
-    packet.push_text(until_zero(&handle.class));
-    packet.format(format_args!(" *)0x{:08x} /* ", handle.address));
+    let mut packet = packet
+        .push_text(b"(")
+        .push_name(&handle.class)
+        .format(format_args!(" *)0x{:08x} /* ", handle.address));
     let mut owner = None;
-    if !service.is_empty() {
-        packet.push_text(service);
-        packet.push_text(b" handle, ");
+    if handle.service[0] != 0 {
+        packet = packet.push_name(&handle.service).push_text(b" handle, ");
     } else if let Some(name) = &handle.process {
-        packet.push_text(b"process: ");
-        packet.push_text(until_zero(name));
-        packet.push_text(b", ");
+        packet = packet
+            .push_text(b"process: ")
+            .push_name(name)
+            .push_text(b", ");
     } else {
         owner = handle.owner.as_ref();
     }
-    packet.format(format_args!("{references} reference{plural}"));
+    packet = packet.format(format_args!("{references} reference{plural}"));
     if let Some(name) = owner {
-        packet.push_text(b" owner: ");
-        packet.push_text(until_zero(name));
+        packet = packet.push_text(b" owner: ").push_name(name);
     }
     packet.push_text(b" */\n");
 }

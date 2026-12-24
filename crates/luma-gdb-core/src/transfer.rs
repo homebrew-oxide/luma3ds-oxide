@@ -6,6 +6,7 @@ use crate::Errno;
 use crate::context::Session;
 use crate::packet::{Packet, Reply};
 use crate::platform::{MemoryUsage, Platform, Version};
+use crate::query::find;
 use crate::request::Request;
 use crate::text::{Text, until_zero};
 use crate::threads::to_client;
@@ -20,7 +21,23 @@ static LISTS: &[u8] = include_bytes!("xml/osdata.xml");
 /// Most processes that a list has.
 const PROCESSES: usize = 0x40;
 
-impl<P: Platform> Session<'_, P> {
+/// Sends the part of a description that starts at an offset and has a length.
+type Transfer<'s, P> = fn(&mut Session<'s, P>, (usize, usize)) -> Reply;
+
+impl<'s, P: Platform> Session<'s, P> {
+    /// What can be read, by object and annex.
+    const TRANSFERS: [(&'static str, Transfer<'s, P>); 5] = [
+        ("features:read:target.xml", |session, part| {
+            session.reply_part(TARGET, part)
+        }),
+        ("osdata:read:", |session, part| {
+            session.reply_part(LISTS, part)
+        }),
+        ("osdata:read:cfwversion", Self::reply_version),
+        ("osdata:read:memory", Self::reply_memory),
+        ("osdata:read:processes", Self::reply_processes),
+    ];
+
     /// `qXfer` asks for a part of a description, or wants to write one.
     #[doc(alias = "GDB_HandleQueryXfer")]
     pub fn query_transfer(&mut self, request: Request<'_>) -> Reply {
@@ -29,10 +46,14 @@ impl<P: Platform> Session<'_, P> {
         let (annex, rest) = rest.ok_or(Errno::Closed)?.split(b":");
         let rest = rest.ok_or(Errno::Closed)?;
 
-        let part = match operation {
+        match operation {
             b"read" => {
                 let ([offset, length], _) = rest.hex(b",\0")?;
-                (offset as usize, length as usize)
+                let name = &request.text()[..object.len() + b":read:".len() + annex.len()];
+                match find(&Self::TRANSFERS, name) {
+                    Some(transfer) => transfer(self, (offset as usize, length as usize)),
+                    None => self.reply_empty(),
+                }
             }
             b"write" => {
                 let ([_offset], rest) = rest.hex(b":")?;
@@ -41,42 +62,40 @@ impl<P: Platform> Session<'_, P> {
                     return Err(Errno::Malformed);
                 }
                 // Nothing can be written.
-                return self.reply_empty();
+                self.reply_empty()
             }
-            _ => return Err(Errno::Malformed),
-        };
-        match (object, annex) {
-            (b"features", b"target.xml") => self.reply_part(TARGET, part),
-            (b"osdata", b"") => self.reply_part(LISTS, part),
-            (b"osdata", b"cfwversion") => {
-                let mut text = Text::<[u8; 512]>::new();
-                write_version(&mut text, self.platform.version());
-                self.reply_part(text.as_bytes(), part)
-            }
-            (b"osdata", b"memory") => {
-                let context = &mut *self.context;
-                let list = &mut context.memory_list;
-                if list.is_empty() {
-                    write_memory(list, self.platform.memory_usage());
-                }
-                set_list_part(&mut context.packet, list, part);
-                self.send_packet()
-            }
-            (b"osdata", b"processes") => {
-                let context = &mut *self.context;
-                let list = &mut context.process_list;
-                if list.is_empty() {
-                    write_processes(list, self.platform);
-                }
-                set_list_part(&mut context.packet, list, part);
-                self.send_packet()
-            }
-            _ => self.reply_empty(),
+            _ => Err(Errno::Malformed),
         }
     }
 
     fn reply_part(&mut self, data: &[u8], part: (usize, usize)) -> Reply {
         self.packet.set_part(data, part, false);
+        self.send_packet()
+    }
+
+    fn reply_version(&mut self, part: (usize, usize)) -> Reply {
+        let mut text = Text::<[u8; 512]>::new();
+        write_version(&mut text, self.platform.version());
+        self.reply_part(text.as_bytes(), part)
+    }
+
+    fn reply_memory(&mut self, part: (usize, usize)) -> Reply {
+        let context = &mut *self.context;
+        let list = &mut context.memory_list;
+        if list.is_empty() {
+            write_memory(list, self.platform.memory_usage());
+        }
+        set_list_part(&mut context.packet, list, part);
+        self.send_packet()
+    }
+
+    fn reply_processes(&mut self, part: (usize, usize)) -> Reply {
+        let context = &mut *self.context;
+        let list = &mut context.process_list;
+        if list.is_empty() {
+            write_processes(list, self.platform);
+        }
+        set_list_part(&mut context.packet, list, part);
         self.send_packet()
     }
 }
