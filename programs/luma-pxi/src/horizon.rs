@@ -147,6 +147,10 @@ fn spawn(main: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
 
 pub fn main() {
     // SAFETY: nothing else uses the array.
+    #[allow(
+        clippy::deref_addrof,
+        reason = "a plain borrow of a mutable static is worse"
+    )]
     ctru_sys::use_as_heap(unsafe { &mut *(&raw mut HEAP) });
 
     let termination = keep(svc::create_event(ResetType::Sticky));
@@ -172,7 +176,9 @@ pub fn main() {
     wait_for_arm9(&Calls { srv: None }, &Pxi, events);
     Pxi::unbind_fifo_interrupts(events);
     synchronize(&Pxi);
-    events.map(close);
+    for event in events {
+        close(event);
+    }
 
     let srv: &'static Srv<Horizon> = Box::leak(Box::new(luma_module::connect_srv()));
     let calls = Calls { srv: Some(srv) };
@@ -195,7 +201,9 @@ pub fn main() {
     receiver.join();
     sender.join();
     srv11.join();
-    ports.map(close);
+    for port in ports {
+        close(port);
+    }
 
     Pxi::unbind_sync_interrupt(handles.sync_interrupt);
     close(handles.transfer);
