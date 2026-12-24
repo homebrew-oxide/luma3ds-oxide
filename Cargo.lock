@@ -217,8 +217,17 @@ dependencies = [
 name = "luma-pxi"
 version = "0.1.0"
 dependencies = [
+ "ctru-ipc",
+ "ctru-services",
+ "ctru-sys",
+ "luma-mmio",
  "luma-module",
+ "luma-pxi-core",
 ]
+
+[[package]]
+name = "luma-pxi-core"
+version = "0.1.0"
 
 [[package]]
 name = "luma-rosalina"

@@ -8,7 +8,12 @@ repository.workspace = true
 publish = false
 
 [target.'cfg(target_os = "horizon")'.dependencies]
+ctru-ipc.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
+luma-mmio.workspace = true
 luma-module.workspace = true
+luma-pxi-core.workspace = true
 
 [lints]
 workspace = true
