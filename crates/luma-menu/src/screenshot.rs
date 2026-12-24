@@ -69,7 +69,8 @@ fn save_all(times: &mut Times) -> Result {
     let bottom = Image::current(Panel::Bottom, Eye::Left);
     let right = Image::current(Panel::Top, Eye::Right);
 
-    files::create_folders(&[c"/luma/screenshots"])?;
+    // If this fails, creating the first file fails as well.
+    let _ = files::create_folders(&[c"/luma/screenshots"]);
     let time = DateTime {
         time: CalendarTime::new(os::time()),
         is_file_name: true,
