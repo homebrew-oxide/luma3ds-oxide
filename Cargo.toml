@@ -28,6 +28,7 @@ luma-crypto = { path = "crates/luma-crypto" }
 luma-fat = { path = "crates/luma-fat" }
 luma-firm = { path = "crates/luma-firm" }
 luma-gdb = { path = "crates/luma-gdb" }
+luma-gdb-core = { path = "crates/luma-gdb-core" }
 luma-headers = { path = "crates/luma-headers" }
 luma-ini = { path = "crates/luma-ini" }
 luma-k11 = { path = "crates/luma-k11" }

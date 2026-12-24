@@ -269,6 +269,16 @@ name = "luma-gdb"
 version = "0.1.0"
 
 [[package]]
+name = "luma-gdb-core"
+version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "ctru-services",
+ "ctru-sys",
+ "ctru-util",
+]
+
+[[package]]
 name = "luma-headers"
 version = "0.1.0"
 dependencies = [

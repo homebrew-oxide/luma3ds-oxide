@@ -1,0 +1,17 @@
+[package]
+name = "luma-gdb-core"
+description = "Protocol and state of the GDB server"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR GPL-2.0-or-later"
+repository.workspace = true
+publish = false
+
+[dependencies]
+bitflags.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
+ctru-util.workspace = true
+
+[lints]
+workspace = true
