@@ -141,7 +141,7 @@ dependencies = [
 [[package]]
 name = "ctr-formats"
 version = "0.1.0"
-source = "git+https://github.com/homebrew-oxide/project-ctr-oxide#67f9cdc4f138df0603c73982040ddc85dd600293"
+source = "git+https://github.com/homebrew-oxide/project-ctr-oxide#538b63e7ac354c59b86895998b7e2d01548d1c43"
 dependencies = [
  "aes",
  "cbc",
@@ -270,7 +270,7 @@ dependencies = [
 [[package]]
 name = "makerom"
 version = "0.1.0"
-source = "git+https://github.com/homebrew-oxide/project-ctr-oxide#67f9cdc4f138df0603c73982040ddc85dd600293"
+source = "git+https://github.com/homebrew-oxide/project-ctr-oxide#538b63e7ac354c59b86895998b7e2d01548d1c43"
 dependencies = [
  "ctr-formats",
  "getrandom",
