@@ -25,6 +25,8 @@ use makerom::{KeySet, Rsf, ncch};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+/// Lets a debugger find the callers without the debug information.
+const FRAMES: &str = "target.armv6k-nintendo-3ds.rustflags=['-Cforce-frame-pointers=yes']";
 /// In the order in which the kernel starts them.
 const MODULES: [&str; 5] = ["loader", "sm", "pm", "pxi", "rosalina"];
 /// The first stage moves the modules from here to where the firmware expects them.
@@ -85,13 +87,23 @@ fn pack(output: &Path) -> Result<Vec<u8>> {
     for programs in ["arm9", "arm11", "k11", "sysmodules"] {
         build(programs, &["--release"])?;
     }
+    let is_for_gdb = is_set("BUILD_FOR_GDB");
+    if is_for_gdb {
+        build("sysmodules", &["--profile", "gdb", "--config", FRAMES])?;
+    }
 
     let target = Path::new(ROOT).join(env::var_os("CARGO_TARGET_DIR").unwrap_or("target".into()));
     let program = |triple: &str, name: &str| read(&target.join(triple).join(name));
     let mut modules = Vec::new();
     let is_for_exploits = is_set("BUILD_FOR_EXPLOIT_DEV");
     for name in &MODULES[..if is_for_exploits { 1 } else { MODULES.len() }] {
-        let elf = program("armv6k-nintendo-3ds", &format!("release/luma-{name}.elf"))?;
+        // Rosalina has the debugger and cannot stop itself.
+        let profile = if is_for_gdb && *name != "rosalina" {
+            "gdb"
+        } else {
+            "release"
+        };
+        let elf = program("armv6k-nintendo-3ds", &format!("{profile}/luma-{name}.elf"))?;
         let rsf = read(format!("{ROOT}/programs/luma-{name}/{name}.rsf").as_ref())?;
         modules.extend(module(&elf, &rsf).map_err(|error| format!("{name}: {error}"))?);
     }

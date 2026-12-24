@@ -64,6 +64,12 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 
+# The system modules that BUILD_FOR_GDB=1 packs. Code without optimization has no place there: their
+# threads have stacks of 4 KiB.
+[profile.gdb]
+inherits = "release"
+debug = true
+
 # `cargo build-sysmodules` sets "z" and leaves the messages of panics out, because the modules share
 # a fixed amount of memory. This one searches whole programs for what it patches.
 [profile.release.package.luma-patcher]
