@@ -1,0 +1,13 @@
+[package]
+name = "luma-fat"
+description = "FAT12, FAT16, FAT32 and exFAT file systems"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

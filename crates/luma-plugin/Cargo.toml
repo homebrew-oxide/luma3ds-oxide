@@ -1,0 +1,13 @@
+[package]
+name = "luma-plugin"
+description = "Loads and runs 3GX plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "luma-sdmmc"
+description = "Driver for the SD card and the NAND on the ARM9"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

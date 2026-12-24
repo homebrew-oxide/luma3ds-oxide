@@ -1,0 +1,13 @@
+[package]
+name = "luma-crypto"
+description = "AES, SHA and RSA hardware of the ARM9 and the order of key derivation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

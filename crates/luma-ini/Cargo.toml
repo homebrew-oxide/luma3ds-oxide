@@ -1,0 +1,13 @@
+[package]
+name = "luma-ini"
+description = "Reads and writes config.ini"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

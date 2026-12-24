@@ -1,0 +1,13 @@
+[package]
+name = "luma-patcher"
+description = "Code patches, IPS and BPS, 3DSX and locale files for loaded titles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true
