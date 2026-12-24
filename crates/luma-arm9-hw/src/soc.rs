@@ -41,15 +41,34 @@ pub fn is_developer_unit() -> bool {
     UNITINFO.read() != 0
 }
 
+/// What decides about keys, addresses and patches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Model {
+    pub new_3ds: bool,
+    /// See [`is_developer_unit`].
+    pub developer: bool,
+}
+
+impl Model {
+    /// The console that runs this code.
+    pub fn detect() -> Self {
+        Self {
+            new_3ds: is_new_3ds(),
+            developer: is_developer_unit(),
+        }
+    }
+}
+
 /// Value of [`is_developer_unit`] that a DSi or GBA firmware sees.
 #[doc(alias = "CFG_TWLUNITINFO")]
 pub fn set_twl_developer_unit(value: u8) {
     TWL_UNITINFO.write(value);
 }
 
+/// Number of a console for developers that DSi titles see.
 #[doc(alias = "OTP_DEVCONSOLEID")]
-pub fn set_device_console_id(value: u64) {
-    OTP_DEVICE_CONSOLE_ID.write(value);
+pub fn device_console_id() -> u64 {
+    OTP_DEVICE_CONSOLE_ID.read()
 }
 
 #[doc(alias = "OTP_TWLCONSOLEID")]
