@@ -77,20 +77,25 @@ pub(crate) struct Ids {
     len: usize,
 }
 
+// Moves single slots, because nothing else in the module needs the code of `memmove`.
 impl Ids {
     fn remove(&mut self, id: Id) {
         if let Some(at) = self.ids[..self.len]
             .iter()
             .position(|&x| usize::from(x) == id)
         {
-            self.ids.copy_within(at + 1..self.len, at);
             self.len -= 1;
+            for at in at..self.len {
+                self.ids.swap(at, at + 1);
+            }
         }
     }
 
     fn insert(&mut self, at: usize, id: Id) {
-        self.ids.copy_within(at..self.len, at + 1);
-        self.ids[at] = id as u8;
+        self.ids[self.len] = id as u8;
+        for at in (at..self.len).rev() {
+            self.ids.swap(at, at + 1);
+        }
         self.len += 1;
     }
 }
@@ -187,5 +192,27 @@ impl ProcessList {
 impl Default for ProcessList {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_slots_in_order() {
+        let mut list = ProcessList::new();
+        let ids = |ids: Ids, count| ids.ids[..count].to_vec();
+        for id in 0..5 {
+            assert_eq!(list.add(), id);
+        }
+        list.delete(1);
+        list.delete(3);
+        assert_eq!(ids(list.live, list.live.len), [0, 2, 4]);
+        assert_eq!(ids(list.free, 5), [5, 3, 1, 6, 7]);
+
+        assert_eq!([list.add(), list.add()], [5, 3]);
+        assert_eq!(ids(list.live, list.live.len), [0, 2, 4, 5, 3]);
+        assert_eq!(list.free.len, SLOTS - 5);
     }
 }
