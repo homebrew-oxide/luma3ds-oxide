@@ -2,6 +2,8 @@
 // Copyright (C) 2016-2025 Aurora Wright, TuxSH
 //! What the program that started Luma3DS handed over.
 
+use core::fmt::{self, Write};
+
 use luma_abi::boot::{BootType, FirmwareType, LAUNCHED_PATH_LEN};
 
 /// Size of the path for the file system, with a zero at the end.
@@ -137,11 +139,9 @@ impl Launch {
         launch
     }
 
-    /// The part of [`Self::path`] before the colon, at most four characters.
-    pub fn mount_point(&self) -> impl Iterator<Item = char> {
-        let colon = |&unit: &u16| unit != u16::from(b':') && unit != 0;
-        let units = self.path.into_iter().take(4).take_while(colon);
-        units.map(|unit| char::from(unit as u8))
+    /// What [`Self::path`] starts with.
+    pub fn mount_point(&self) -> MountPoint {
+        MountPoint([0, 1, 2, 3].map(|index| self.path[index] as u8))
     }
 
     /// Whether the path is on `device`, which is four characters long.
@@ -169,11 +169,23 @@ impl Launch {
     }
 }
 
+/// The part of a path before the colon, at most four characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MountPoint([u8; 4]);
+
+impl fmt::Display for MountPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = self.0.iter().take_while(|&&byte| byte != b':' && byte != 0);
+        name.map(|&byte| char::from(byte))
+            .try_for_each(|character| f.write_char(character))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
 
-    use std::string::String;
+    use std::string::{String, ToString};
 
     use super::*;
 
@@ -262,7 +274,7 @@ mod tests {
         let mount_point = |path: &str| {
             let launch = Launch::from_payload_loader(path.bytes(), &NTR);
             assert_eq!(launch.boot_type, BootType::Boot9strapNtr);
-            launch.mount_point().collect::<String>()
+            launch.mount_point().to_string()
         };
         assert_eq!(mount_point("ab:/x"), "ab");
         assert_eq!(mount_point("ntrboot:/x"), "ntrb");
