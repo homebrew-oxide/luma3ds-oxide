@@ -1,12 +1,42 @@
 [workspace]
 resolver = "3"
-members = []
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/homebrew-oxide/luma3ds-oxide"
+
+[workspace.dependencies]
+bitflags = { version = "2.9", features = ["bytemuck"] }
+bytemuck = { version = "1.23", features = ["derive", "min_const_generics"] }
+ctru-ipc = { path = "../libctru-oxide/crates/ctru-ipc" }
+ctru-services = { path = "../libctru-oxide/crates/ctru-services" }
+ctru-sys = { path = "../libctru-oxide/crates/ctru-sys" }
+ctru-util = { path = "../libctru-oxide/crates/ctru-util" }
+luma-abi = { path = "crates/luma-abi" }
+luma-arm9-hw = { path = "crates/luma-arm9-hw" }
+luma-cheats = { path = "crates/luma-cheats" }
+luma-config = { path = "crates/luma-config" }
+luma-crypto = { path = "crates/luma-crypto" }
+luma-fat = { path = "crates/luma-fat" }
+luma-firm = { path = "crates/luma-firm" }
+luma-gdb = { path = "crates/luma-gdb" }
+luma-headers = { path = "crates/luma-headers" }
+luma-ini = { path = "crates/luma-ini" }
+luma-k11 = { path = "crates/luma-k11" }
+luma-menu = { path = "crates/luma-menu" }
+luma-menu9 = { path = "crates/luma-menu9" }
+luma-mmio = { path = "crates/luma-mmio" }
+luma-module = { path = "crates/luma-module" }
+luma-patcher = { path = "crates/luma-patcher" }
+luma-patches = { path = "crates/luma-patches" }
+luma-plugin = { path = "crates/luma-plugin" }
+luma-screen9 = { path = "crates/luma-screen9" }
+luma-sdmmc = { path = "crates/luma-sdmmc" }
+luma-storage = { path = "crates/luma-storage" }
+luma-svc = { path = "crates/luma-svc" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
