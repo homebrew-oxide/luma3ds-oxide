@@ -15,7 +15,7 @@ use ctru_services::soc::{
 use ctru_sys::svc::{self, ResetType};
 use ctru_sys::sync::Event;
 use ctru_sys::thread::{Stack, StaticThread};
-use ctru_sys::{Horizon, Result, ResultCode};
+use ctru_sys::{Horizon, Result, ResultCode, tls};
 
 use crate::miscellaneous;
 use crate::network::{self, Network, socket_code};
@@ -80,6 +80,7 @@ pub fn stop(timeout: i64) -> Result {
 
 #[doc(alias = "inputRedirectionThreadMain")]
 fn run() {
+    tls::set_srv_non_blocking(true);
     let start = |result: Result| {
         let code = result.map_or_else(|code| code.0, |()| 0);
         START_RESULT.store(code, Release);

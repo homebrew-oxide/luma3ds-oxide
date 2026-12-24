@@ -10,7 +10,7 @@ use ctru_ipc::Header;
 use ctru_services::fs::ArchiveId;
 use ctru_sys::os::{self, SYSCLOCK_ARM11};
 use ctru_sys::thread::{Stack, StaticThread};
-use ctru_sys::{Result, ResultCode, result, svc};
+use ctru_sys::{Result, ResultCode, result, svc, tls};
 use luma_abi::svc::ProcessInfo;
 use luma_module::require;
 use luma_module::services::{self, Handler, Message};
@@ -48,6 +48,7 @@ fn serve() {
     static mut RECEIVED: [u32; TEXT_SIZE / 4] = [0; TEXT_SIZE / 4];
     static mut DISPLAY: ErrorDisplay = ErrorDisplay::new();
 
+    tls::set_srv_non_blocking(true);
     let (received, display) = (&raw mut RECEIVED, &raw mut DISPLAY);
     // SAFETY: only this names the statics, and the thread starts once.
     #[allow(unsafe_code)]
