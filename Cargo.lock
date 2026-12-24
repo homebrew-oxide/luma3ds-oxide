@@ -269,6 +269,12 @@ dependencies = [
 [[package]]
 name = "luma-k11"
 version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "luma-abi",
+ "luma-config",
+]
 
 [[package]]
 name = "luma-k11-extension"
