@@ -45,13 +45,14 @@ pub fn decrypt_exefs(aes: &mut Aes<impl Registers>, data: &mut [u8]) -> Option<u
 /// Decrypts a firmware title as the update servers have it, and then its FIRM as
 /// [`decrypt_exefs`] does.
 ///
-/// `data` is the whole file.
+/// `data` starts with the file of `size` bytes.
 #[doc(alias = "decryptNusFirm")]
 pub fn decrypt_title(
     aes: &mut Aes<impl Registers>,
     keys: &Keys,
     ticket: &Ticket,
     data: &mut [u8],
+    size: usize,
 ) -> Result<Option<usize>, MissingKey> {
     if !ticket.issuer.starts_with(b"Root") {
         return Ok(None);
@@ -66,6 +67,6 @@ pub fn decrypt_title(
     let slot = KeySlot::new(0x16);
     aes.set_key(slot, KeyKind::Normal, &title_key);
     aes.select_key(slot);
-    aes.crypt(Mode::CbcDecrypt(&mut [0; 16]), data);
+    aes.crypt(Mode::CbcDecrypt(&mut [0; 16]), &mut data[..size]);
     Ok(decrypt_exefs(aes, data))
 }

@@ -253,6 +253,16 @@ dependencies = [
 [[package]]
 name = "luma-firm"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "luma-abi",
+ "luma-arm9-hw",
+ "luma-boot",
+ "luma-config",
+ "luma-crypto",
+ "luma-headers",
+ "luma-patches",
+]
 
 [[package]]
 name = "luma-gdb"

@@ -339,17 +339,21 @@ fn title_from_the_update_servers() {
     let mut aes = aes_with_ncch_key();
     aes.set_key(KeySlot::COMMON, KeyKind::X, &common_x);
     let mut decrypted = data.clone();
+    let size = data.len();
     assert_eq!(
-        decrypt_title(&mut aes, &keys, &ticket, &mut decrypted),
+        decrypt_title(&mut aes, &keys, &ticket, &mut decrypted, size),
         Ok(Some(FIRM_SIZE))
     );
     assert!(decrypted[..FIRM_SIZE] == firm);
     assert_eq!(
-        decrypt_title(&mut aes, &Keys::NONE, &ticket, &mut data),
+        decrypt_title(&mut aes, &Keys::NONE, &ticket, &mut data, size),
         Err(MissingKey("common_key_y_1"))
     );
     ticket.issuer[0] = b'r';
-    assert_eq!(decrypt_title(&mut aes, &keys, &ticket, &mut data), Ok(None));
+    assert_eq!(
+        decrypt_title(&mut aes, &keys, &ticket, &mut data, size),
+        Ok(None)
+    );
 }
 
 struct Disk(Vec<u8>);

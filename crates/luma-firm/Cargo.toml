@@ -1,6 +1,6 @@
 [package]
 name = "luma-firm"
-description = "Loads, checks, patches and starts firmware"
+description = "Loads, checks and patches firmware"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,17 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bytemuck.workspace = true
+luma-abi.workspace = true
+luma-arm9-hw.workspace = true
+luma-boot.workspace = true
+luma-config.workspace = true
+luma-crypto.workspace = true
+luma-headers.workspace = true
+luma-patches.workspace = true
+
+[dev-dependencies]
+luma-crypto = { workspace = true, features = ["model"] }
 
 [lints]
 workspace = true
