@@ -7,9 +7,16 @@ license = "MPL-2.0 OR GPL-2.0-or-later"
 repository.workspace = true
 publish = false
 
+[features]
+# Software in place of the hardware, for tests on other computers.
+model = []
+
 [dependencies]
 bitflags.workspace = true
 luma-mmio.workspace = true
+
+[dev-dependencies]
+luma-sdmmc = { path = ".", features = ["model"] }
 
 [lints]
 workspace = true

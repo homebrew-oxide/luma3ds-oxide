@@ -11,10 +11,10 @@
 #![no_std]
 
 mod driver;
+#[cfg(feature = "model")]
+pub mod model;
 mod partition;
 mod registers;
-#[cfg(test)]
-mod tests;
 
 pub use driver::{Error, Result, Sdmmc};
 pub use partition::{CtrPartition, find_ctr_partition};
