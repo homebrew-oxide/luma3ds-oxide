@@ -213,6 +213,13 @@ dependencies = [
 [[package]]
 name = "luma-cheats"
 version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "ctru-services",
+ "ctru-sys",
+ "luma-menu",
+]
 
 [[package]]
 name = "luma-config"
@@ -412,6 +419,8 @@ name = "luma-rosalina"
 version = "0.1.0"
 dependencies = [
  "ctru-services",
+ "ctru-sys",
+ "luma-cheats",
  "luma-menu",
  "luma-module",
 ]

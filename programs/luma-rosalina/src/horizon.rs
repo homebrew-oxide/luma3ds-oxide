@@ -3,6 +3,7 @@
 //! Starts the threads and reacts to what happens to the system.
 
 use ctru_services::ptmsysm::{NotificationId, PtmSysm};
+use ctru_sys::svc;
 use luma_menu::menu::{self, Item, Main, Menu};
 use luma_menu::{
     about, config_file, filters, input, input_redirection, miscellaneous, network, new_3ds, power,
@@ -17,6 +18,7 @@ static MENU: Menu = Menu {
     items: &[
         screenshot::ITEM,
         filters::ITEM,
+        luma_cheats::menu::ITEM,
         new_3ds::ITEM,
         Item::run("Process list", |overlay| {
             process_list::show(overlay, || None)
@@ -53,12 +55,13 @@ const NOTIFICATIONS: [u32; 11] = [
 
 pub fn main() {
     let system = system::start();
+    luma_cheats::menu::seed(svc::system_tick());
     settings::load();
     filters::load();
 
     menu::start(Main {
         root: &MENU,
-        each_round: || {},
+        each_round: luma_cheats::menu::apply,
     });
     tasks::start();
 

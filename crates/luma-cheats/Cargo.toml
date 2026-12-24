@@ -8,6 +8,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bitflags.workspace = true
+bytemuck.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
+luma-menu.workspace = true
 
 [lints]
 workspace = true
