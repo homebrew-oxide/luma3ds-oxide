@@ -7,6 +7,8 @@
 //! needed, for example to start threads.
 #![no_std]
 
+pub mod tasks;
+
 use core::fmt::Debug;
 
 use ctru_services::srv::Srv;
