@@ -90,6 +90,14 @@ fn starts_both_devices() {
 }
 
 #[test]
+fn knows_the_switch_of_the_card() {
+    let mut model = Model::default();
+    model.writable = false;
+    let mut sdmmc = started(model);
+    assert!(sdmmc.has_sd() && !sdmmc.sd_is_writable());
+}
+
+#[test]
 fn works_without_a_card() {
     let mut model = Model::default();
     model.devices[SD].present = false;

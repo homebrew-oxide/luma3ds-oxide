@@ -248,10 +248,10 @@ impl Registers for SdmmcModel {
             self.busy -= 1;
             return BUSY;
         }
-        let card = if self.devices[SD].present {
-            INSERTED | WRITABLE
-        } else {
-            0
+        let card = match (self.devices[SD].present, self.writable) {
+            (true, true) => INSERTED | WRITABLE,
+            (true, false) => INSERTED,
+            (false, _) => 0,
         };
         *self.get(register)
             | if register == Register::Status0 {
