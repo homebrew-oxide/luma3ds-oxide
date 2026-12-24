@@ -187,6 +187,7 @@ dependencies = [
  "luma-abi",
  "luma-arm9-hw",
  "luma-boot",
+ "luma-screen9",
 ]
 
 [[package]]

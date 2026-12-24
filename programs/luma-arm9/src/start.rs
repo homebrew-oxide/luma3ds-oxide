@@ -172,3 +172,7 @@ unsafe fn load_itcm() {
         ptr::write_bytes(bss_start, 0, words(bss_start, end));
     }
 }
+
+/// The compiler calls this for each fence. The ARM9 has one core, so there is nothing to wait for.
+#[unsafe(no_mangle)]
+extern "C" fn __sync_synchronize() {}

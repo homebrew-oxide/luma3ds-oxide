@@ -11,6 +11,7 @@ publish = false
 luma-abi.workspace = true
 luma-arm9-hw.workspace = true
 luma-boot.workspace = true
+luma-screen9.workspace = true
 
 [lints]
 workspace = true
