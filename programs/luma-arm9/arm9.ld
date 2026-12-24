@@ -95,3 +95,5 @@ SECTIONS
 }
 
 ASSERT(__itcm_end__ <= __itcm_stack_bottom__, "the code in the ITCM reaches its stack")
+/* boot9strap leaves copies of both boot ROMs there, for the backup on the SD card. */
+ASSERT(__bss_end__ <= 0x08080000, "the program covers the copies of the boot ROMs")
