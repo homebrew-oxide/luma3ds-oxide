@@ -22,8 +22,6 @@ It uses the files that Luma3DS has on the SD card, and other programs find the s
 | Plugins | Game plugins in the 3GX format |
 | Debugger | GDB on ports 4000 to 4003 |
 
-It was compared with Luma3DS on a computer: the boot process as a whole, the kernel extension and the system modules only in parts. Patches for the program code of Luma3DS itself do not fit.
-
 ## Quick start
 
 You need [rustup](https://rustup.rs/), which reads `rust-toolchain.toml`. devkitARM is not needed.
@@ -82,6 +80,14 @@ Environment variables change what `cargo pack` does:
 ```sh
 cargo pack release ../3ds-hbmenu-oxide/target/boot.3dsx cacert.pem
 ```
+
+## Documentation
+
+| Guide | Contents |
+| --- | --- |
+| [Docs index](docs/README.md) | Every guide |
+| [Differences from Luma3DS](docs/differences.md) | What behaves differently and why |
+| [Testing on a console](docs/testing.md) | How to try it, how to go back, what to try first |
 
 ## Development
 
