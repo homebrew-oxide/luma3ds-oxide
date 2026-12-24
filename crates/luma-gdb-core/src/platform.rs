@@ -35,14 +35,12 @@ impl From<SocketError> for ResultCode {
     }
 }
 
-/// What happened to a socket.
-#[derive(Clone, Copy, Debug)]
-pub struct Poll<S> {
-    /// Nothing happens without a socket.
-    pub socket: Option<S>,
-    pub is_readable: bool,
+/// What happened to some sockets. The lowest bit belongs to the first one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ready {
+    pub readable: u32,
     /// The connection is gone, or the socket is not valid.
-    pub is_broken: bool,
+    pub broken: u32,
 }
 
 /// Version of the custom firmware.
@@ -110,12 +108,12 @@ pub trait Platform {
         &self,
         socket: Self::Socket,
     ) -> core::result::Result<(Self::Socket, Ipv4Addr), SocketError>;
-    /// Waits for at most `timeout` and returns how many sockets something happened to.
+    /// Waits for at most `timeout` until something happens to one of `sockets`, at most eight.
     fn poll(
         &self,
-        sockets: &mut [Poll<Self::Socket>],
+        sockets: &[Option<Self::Socket>],
         timeout: Duration,
-    ) -> core::result::Result<usize, SocketError>;
+    ) -> core::result::Result<Ready, SocketError>;
     /// Copies what has arrived without taking it.
     fn peek(
         &self,

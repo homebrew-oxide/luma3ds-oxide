@@ -20,7 +20,8 @@ use ctru_sys::svc::{
 };
 use ctru_sys::{RawHandle, Result, ResultCode};
 use luma_gdb_core::{
-    HandleDescription, Launch, MemoryUsage, Platform, Poll, Registers, Server, SocketError, Version,
+    HandleDescription, Launch, MemoryUsage, Platform, Ready, Registers, Server, SocketError,
+    Version,
 };
 use process::{Activity, Memory, Process, Status, Watchpoint};
 
@@ -645,11 +646,11 @@ impl Platform for Console {
         Ok((client, Ipv4Addr::new(192, 168, 0, 2)))
     }
 
-    fn poll(&self, sockets: &mut [Poll<u32>], timeout: Duration) -> SocketResult<usize> {
+    fn poll(&self, sockets: &[Option<u32>], timeout: Duration) -> SocketResult<Ready> {
         if let Some(error) = self.lock().network_error {
             return Err(error);
         }
-        let ids: Vec<u32> = sockets.iter().filter_map(|poll| poll.socket).collect();
+        let ids: Vec<u32> = sockets.iter().flatten().copied().collect();
         let wait = Wait::Sockets(ids.clone());
         let status = self.block(&wait, Some(timeout), |state| {
             let status = ids.iter().map(|&socket| state.socket_status(socket));
@@ -660,13 +661,16 @@ impl Platform for Console {
                 .or(status.iter().any(|status| status.1).then_some(()))?;
             Some(status)
         });
-        let status = status.unwrap_or_else(|| vec![(false, false); ids.len()]);
-        let used = sockets.iter_mut().filter(|poll| poll.socket.is_some());
-        for (poll, &(is_readable, is_broken)) in used.zip(&status) {
-            poll.is_readable = is_readable;
-            poll.is_broken = is_broken;
+        let mut ready = Ready::default();
+        let used = sockets
+            .iter()
+            .enumerate()
+            .filter(|socket| socket.1.is_some());
+        for ((index, _), (is_readable, is_broken)) in used.zip(status.unwrap_or_default()) {
+            ready.readable |= u32::from(is_readable) << index;
+            ready.broken |= u32::from(is_broken) << index;
         }
-        Ok(status.iter().filter(|status| status.0 || status.1).count())
+        Ok(ready)
     }
 
     fn peek(&self, socket: u32, buffer: &mut [u8]) -> SocketResult<usize> {

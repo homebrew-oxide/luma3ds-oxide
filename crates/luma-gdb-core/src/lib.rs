@@ -30,7 +30,7 @@ mod watchpoints;
 
 pub use context::Launch;
 pub use platform::{
-    HandleDescription, MemoryUsage, Platform, Poll, Registers, SocketError, Version,
+    HandleDescription, MemoryUsage, Platform, Ready, Registers, SocketError, Version,
 };
 pub use server::{NextApplicationError, Server, Slot};
 

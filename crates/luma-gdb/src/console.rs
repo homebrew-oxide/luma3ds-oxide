@@ -23,7 +23,7 @@ use ctru_sys::svc::{
 use ctru_sys::{Handle, Horizon, RawHandle, Result, ResultCode};
 use luma_abi::svc::{HandleInfo, KernelState, ProcessInfo, SystemInfo, system_info_type};
 use luma_gdb_core::{
-    HandleDescription, Launch, MemoryUsage, Platform, Poll, Registers, SocketError, Version,
+    HandleDescription, Launch, MemoryUsage, Platform, Ready, Registers, SocketError, Version,
 };
 use luma_menu::memory::{MemoryMap, process_name};
 use luma_menu::network::{self, Network};
@@ -174,32 +174,34 @@ impl Platform for Console {
         Ok((ManuallyDrop::new(client).id(), address))
     }
 
-    fn poll(&self, sockets: &mut [Poll<i32>], timeout: Duration) -> SocketResult<usize> {
-        /// The server has a listener and a client for each port.
+    fn poll(&self, sockets: &[Option<i32>], timeout: Duration) -> SocketResult<Ready> {
         const SOCKETS: usize = 8;
 
         let mut sent = [PollFd::new(-1, PollEvents::POLLIN); SOCKETS];
         let mut count = 0;
-        for poll in &*sockets {
-            if let Some(socket) = poll.socket {
-                sent[count].id = socket;
-                count += 1;
-            }
+        for &socket in sockets.iter().flatten() {
+            sent[count].id = socket;
+            count += 1;
         }
         let mut received = [PollFd::new(-1, PollEvents::empty()); SOCKETS];
-        let ready = self
-            .soc()?
+        self.soc()?
             .poll_into(
                 &sent[..count],
                 &mut received[..count],
                 timeout.as_millis() as i32,
             )
             .map_err(socket_error)?;
+
         let broken = PollEvents::POLLHUP | PollEvents::POLLERR | PollEvents::POLLNVAL;
-        let used = sockets.iter_mut().filter(|poll| poll.socket.is_some());
-        for (poll, received) in used.zip(&received) {
-            poll.is_readable = received.returned.contains(PollEvents::POLLIN);
-            poll.is_broken = received.returned.intersects(broken);
+        let mut received = received.iter();
+        let mut ready = Ready::default();
+        for (index, socket) in sockets.iter().enumerate() {
+            if socket.is_some()
+                && let Some(PollFd { returned, .. }) = received.next()
+            {
+                ready.readable |= u32::from(returned.contains(PollEvents::POLLIN)) << index;
+                ready.broken |= u32::from(returned.intersects(broken)) << index;
+            }
         }
         Ok(ready)
     }

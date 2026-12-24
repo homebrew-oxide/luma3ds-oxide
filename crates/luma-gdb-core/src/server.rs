@@ -17,7 +17,7 @@ use crate::connections::{Client, Connections, PORTS};
 use crate::context::{Context, Flags, Session, State, Watch};
 use crate::events::Then;
 use crate::packet::{Received, Reply};
-use crate::platform::{Platform, Poll, SocketError};
+use crate::platform::{Platform, SocketError};
 use crate::request::{BUFFER_SIZE, Request};
 use crate::watchpoints::Watchpoints;
 use crate::{Errno, FIRST_PORT, NEXT_APPLICATION_PORT, PROCESSES};
@@ -308,31 +308,30 @@ impl<P: Platform> Server<P> {
                     platform.sleep(Duration::from_secs(1));
                 }
             }
-            let mut polls = self.connections.lock().sockets.map(|socket| Poll {
-                socket,
-                is_readable: false,
-                is_broken: false,
-            });
-            if polls.iter().all(|poll| poll.socket.is_none()) {
+            let sockets = self.connections.lock().sockets;
+            if sockets.iter().all(Option::is_none) {
                 platform.sleep(Duration::from_millis(12));
                 continue;
             }
-            let result = platform.poll(&mut polls, Duration::from_millis(50));
+            let result = platform.poll(&sockets, Duration::from_millis(50));
             if self.should_exit(platform) || matches!(result, Err(SocketError::Service(_))) {
                 break;
             }
-            for (index, poll) in polls.iter().enumerate() {
-                let Some(socket) = poll.socket else {
+            let ready = result.unwrap_or_default();
+            for (index, socket) in sockets.into_iter().enumerate() {
+                let Some(socket) = socket else {
                     continue;
                 };
+                let is_readable = ready.readable >> index & 1 != 0;
+                let is_broken = ready.broken >> index & 1 != 0;
                 if index >= PORTS {
                     let port = index - PORTS;
-                    if poll.is_broken || !self.keep_client(platform, port, poll.is_readable) {
+                    if is_broken || !self.keep_client(platform, port, is_readable) {
                         self.close(platform, port);
                     }
-                } else if poll.is_broken {
+                } else if is_broken {
                     self.close_socket(platform, index);
-                } else if poll.is_readable {
+                } else if is_readable {
                     self.accept(platform, socket, index);
                 }
             }
