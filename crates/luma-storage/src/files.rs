@@ -231,7 +231,8 @@ impl<D: Disks> Storage<D> {
     /// Copies a file. Creates the last directory of `to` if it is missing.
     ///
     /// Nothing happens if there is no file to copy, or if there already is one at `to` and
-    /// `replace` is not set. If the copy fails half way, it is removed.
+    /// `replace` is not set. If the copy fails half way, it is removed. An error of the last access
+    /// goes unnoticed as in the original, where the backup continues with the next file.
     #[doc(alias = "fileCopy")]
     pub fn copy(&mut self, from: &str, to: &str, replace: bool) -> Result {
         let Ok(mut source) = self.system.open(from, OpenFlags::READ) else {
@@ -245,7 +246,7 @@ impl<D: Disks> Storage<D> {
             };
         let mut target = match self.system.open(to, flags) {
             Err(FatError::Exists) => {
-                self.system.close(source)?;
+                let _ = self.system.close(source);
                 return Ok(());
             }
             Err(FatError::NoPath) => {
@@ -273,12 +274,12 @@ impl<D: Disks> Storage<D> {
                 Err(error) => Err(error.into()),
             };
         }
-        let closed = self.system.close(source).and(self.system.close(target));
+        let _ = self.system.close(source);
+        let _ = self.system.close(target);
         if result.is_err() {
-            // The first error says more than one from here.
             let _ = self.system.remove(to);
         }
-        result.and(closed.map_err(Error::Fat))
+        result
     }
 
     /// Gives the names of everything in a directory to `entry`, until it returns `false` or there is
