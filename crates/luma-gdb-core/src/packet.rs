@@ -114,19 +114,18 @@ impl Packet {
         self
     }
 
-    /// Makes a packet with the part of `data` that the client asked for.
-    ///
-    /// The last part starts with `l`, all others with `m`. With `ends_empty` the last part has no
-    /// data.
-    #[doc(alias = "GDB_SendStreamData")]
-    #[inline(never)]
-    pub fn set_part(&mut self, data: &[u8], (offset, length): (usize, usize), ends_empty: bool) {
-        let rest = data.get(offset..).unwrap_or_default();
-        let length = length.min(CONTENT_SIZE - 1);
-        let is_last = rest.is_empty() || (!ends_empty && length >= rest.len());
-        self.start()
-            .push(if is_last { b"l" } else { b"m" })
-            .push(&rest[..length.min(rest.len())]);
+    /// Starts a packet with the part of a text that the client asked for.
+    pub fn start_part(&mut self, start: u32, length: u32) -> Part<'_> {
+        let end = start.wrapping_add(length);
+        let start = start as usize;
+        let length = (length as usize).min(CONTENT_SIZE - 1);
+        Part {
+            packet: self.start().push(b"l"),
+            size: 0,
+            start,
+            packet_end: start.saturating_add(length),
+            end,
+        }
     }
 
     fn finish(&mut self) {
@@ -139,6 +138,55 @@ impl Packet {
 impl Write for Packet {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         self.push_text(text.as_bytes());
+        Ok(())
+    }
+}
+
+/// Takes a whole text and puts one part of it into a packet.
+///
+/// The last part starts with `l`, all others with `m`.
+#[doc(alias = "GDB_SendStreamData")]
+pub(crate) struct Part<'a> {
+    packet: &'a mut Packet,
+    /// Size of the text so far.
+    size: usize,
+    start: usize,
+    /// Where the packet ends, which can have less than what the client asked for.
+    packet_end: usize,
+    end: u32,
+}
+
+impl Part<'_> {
+    #[inline(never)]
+    pub fn push(&mut self, data: &[u8]) {
+        let [start, end] = [self.start, self.packet_end]
+            .map(|position| position.saturating_sub(self.size).min(data.len()));
+        self.packet.push(&data[start..end]);
+        self.size += data.len();
+    }
+
+    pub fn format(&mut self, content: fmt::Arguments<'_>) {
+        // This does not fail, see `write_str`.
+        let _ = self.write_fmt(content);
+    }
+
+    /// Whether the client asked for everything up to the end of the text, which has to be complete.
+    /// Like in the original, the end that it asked for overflows.
+    pub fn is_last(&self) -> bool {
+        self.end as usize >= self.size
+    }
+
+    /// Call this when the text is complete.
+    pub fn finish(self) {
+        if self.packet_end < self.size {
+            self.packet.bytes[1] = b'm';
+        }
+    }
+}
+
+impl Write for Part<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.push(text.as_bytes());
         Ok(())
     }
 }
@@ -319,5 +367,51 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_ReplyErrno")]
     pub fn reply_error(&mut self, error: Errno) -> Reply {
         self.reply_hex(b"E", &[error as u8])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts() {
+        let part = |start, length| {
+            let mut packet = Packet::new();
+            let mut part = packet.start_part(start, length);
+            part.push(b"abc");
+            part.format(format_args!("{}{}", 12, "de"));
+            let is_last = part.is_last();
+            part.finish();
+            (packet, is_last)
+        };
+        for (start, length, content, is_last) in [
+            (0, 2, "$mab", false),
+            (0, 6, "$mabc12d", false),
+            (0, 7, "$labc12de", true),
+            (2, 3, "$mc12", false),
+            (4, 0x1000, "$l2de", true),
+            (4, u32::MAX, "$l2de", false),
+            (7, 0, "$l", true),
+            (u32::MAX, 1, "$l", false),
+        ] {
+            let (packet, was_last) = part(start, length);
+            assert_eq!(&packet.bytes[..packet.len], content.as_bytes());
+            assert_eq!(was_last, is_last);
+        }
+    }
+
+    #[test]
+    fn parts_end_with_the_packet() {
+        let text = [b'a'; CONTENT_SIZE];
+        for (start, kind, len) in [(0, b'm', CONTENT_SIZE - 1), (1, b'l', CONTENT_SIZE - 1)] {
+            let mut packet = Packet::new();
+            let mut part = packet.start_part(start, 0x1000);
+            part.push(&text);
+            assert!(part.is_last());
+            part.finish();
+            assert_eq!((packet.bytes[1], packet.len), (kind, 2 + len));
+            assert!(!packet.is_too_long);
+        }
     }
 }

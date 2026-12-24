@@ -16,9 +16,8 @@ use crate::hio::HioRequest;
 use crate::packet::Packet;
 use crate::platform::Platform;
 use crate::server::Server;
-use crate::text::Text;
-use crate::threads::Threads;
-use crate::transfer::{MEMORY_LIST_SIZE, PROCESS_LIST_SIZE};
+use crate::threads::{ThreadList, Threads};
+use crate::transfer::Lists;
 
 bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,8 +142,6 @@ pub(crate) struct Context<P: Platform> {
     pub current_thread: u32,
     pub selected_thread: u32,
     pub thread_to_continue: u32,
-    #[doc(alias = "threadListDataPos")]
-    pub thread_list_position: usize,
 
     /// How many bytes come after the packet in its buffer.
     pub behind: usize,
@@ -153,9 +150,8 @@ pub(crate) struct Context<P: Platform> {
     pub packet: Packet,
     pub breakpoints: Breakpoints,
     pub threads: Threads,
-    pub thread_list: Text<[u8; 0x800]>,
-    pub memory_list: Text<[u8; MEMORY_LIST_SIZE]>,
-    pub process_list: Text<[u8; PROCESS_LIST_SIZE]>,
+    pub thread_list: ThreadList,
+    pub lists: Lists,
 }
 
 /// What the kernel returns for a handle that does not exist.
@@ -196,10 +192,8 @@ impl<P: Platform> Context<P> {
             behind: 0,
             hio: HioRequest::new(),
             files: Files::new(),
-            thread_list: Text::new(),
-            thread_list_position: 0,
-            memory_list: Text::new(),
-            process_list: Text::new(),
+            thread_list: ThreadList::new(),
+            lists: Lists::new(),
         }
     }
 
@@ -225,8 +219,7 @@ impl<P: Platform> Context<P> {
         self.reports_threads = false;
         self.has_process_ids = false;
         self.last_event = LastEvent::None;
-        self.memory_list.clear();
-        self.process_list.clear();
+        self.lists.clear();
         self.files.close_all();
     }
 }
@@ -355,7 +348,6 @@ impl<P: Platform> Session<'_, P> {
         self.thread_to_continue = 0;
         self.threads.clear();
         self.thread_list.clear();
-        self.thread_list_position = 0;
         self.hio.clear();
     }
 

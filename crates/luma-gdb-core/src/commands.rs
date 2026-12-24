@@ -31,8 +31,7 @@ const THUMB_CALL: u32 = 0xdf00;
 /// Calls with this number take the real one from r12.
 const INDIRECT_CALL: u32 = 0xfe;
 
-/// Reads one number, with nothing but spaces after it.
-/// Reads the only argument of a command.
+/// Reads the only argument of a command, a number with nothing but spaces after it.
 fn single_number(request: Request<'_>) -> Option<u32> {
     let (value, len) = request.number(Base::Any, u32::MAX.into())?;
     let mut rest = request.text()[len..].iter();

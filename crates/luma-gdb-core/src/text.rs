@@ -3,71 +3,33 @@
 //! Text in memory of a fixed size.
 
 use core::fmt::{self, Write};
-use core::ops::{Deref, DerefMut};
 
-/// Bytes that are written one after the other, usually into an array.
-#[derive(Clone, Debug)]
-pub(crate) struct Text<T: ?Sized = [u8]> {
+/// Text in an array.
+pub(crate) struct Text<const SIZE: usize> {
     len: usize,
-    bytes: T,
+    bytes: [u8; SIZE],
 }
 
-impl<const SIZE: usize> Text<[u8; SIZE]> {
+impl<const SIZE: usize> Text<SIZE> {
     pub const fn new() -> Self {
         Self {
             len: 0,
             bytes: [0; SIZE],
         }
     }
-}
-
-/// All sizes share the code of the slice.
-impl<const SIZE: usize> Deref for Text<[u8; SIZE]> {
-    type Target = Text;
-
-    fn deref(&self) -> &Text {
-        self
-    }
-}
-
-impl<const SIZE: usize> DerefMut for Text<[u8; SIZE]> {
-    fn deref_mut(&mut self) -> &mut Text {
-        self
-    }
-}
-
-impl Text {
-    pub const fn clear(&mut self) {
-        self.len = 0;
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
-    }
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.len]
     }
 
-    /// Adds something that always fits.
-    pub fn push(&mut self, data: &[u8]) {
-        let _ = append(&mut self.bytes, &mut self.len, data);
-    }
-
-    /// Adds something that always fits.
-    pub fn format(&mut self, content: fmt::Arguments<'_>) {
-        let _ = self.push_whole(content);
-    }
-
     /// Writes all of `content` or, if there is not enough room, nothing.
-    #[inline(never)]
     pub fn push_whole(&mut self, content: fmt::Arguments<'_>) -> fmt::Result {
         let len = self.len;
         self.write_fmt(content).inspect_err(|_| self.len = len)
     }
 }
 
-impl Write for Text {
+impl<const SIZE: usize> Write for Text<SIZE> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         append(&mut self.bytes, &mut self.len, text.as_bytes())
     }

@@ -11,6 +11,7 @@ use crate::context::{Context, Session};
 use crate::packet::{CONTENT_SIZE, Reply};
 use crate::platform::Platform;
 use crate::request::Request;
+use crate::text::Text;
 
 /// Most threads that a process can have.
 #[doc(alias = "MAX_DEBUG_THREAD")]
@@ -96,6 +97,46 @@ impl Display for ThreadId {
             write!(f, "p{process:x}.")?;
         }
         write!(f, "{:x}", self.thread)
+    }
+}
+
+/// The threads that the client is told about. It reads their list in parts, which stay the same up
+/// to the last one.
+#[doc(alias = "threadListData")]
+pub(crate) struct ThreadList {
+    len: usize,
+    /// How much of the text the client has read.
+    #[doc(alias = "threadListDataPos")]
+    position: usize,
+    process: Option<u32>,
+    ids: [u32; THREADS],
+}
+
+impl ThreadList {
+    pub const fn new() -> Self {
+        Self {
+            len: 0,
+            position: 0,
+            process: None,
+            ids: [0; THREADS],
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+        self.position = 0;
+    }
+
+    fn write(&self, out: &mut Text<0x800>) {
+        let mut separator = "";
+        for &thread in &self.ids[..self.len] {
+            let process = self.process;
+            let id = ThreadId { process, thread };
+            if out.push_whole(format_args!("{separator}{id}")).is_err() {
+                break;
+            }
+            separator = ",";
+        }
     }
 }
 
@@ -268,16 +309,13 @@ impl<P: Platform> Session<'_, P> {
 
     #[doc(alias = "GDB_GenerateThreadListData")]
     fn list_threads(&mut self) {
+        self.thread_list.process = self.thread_id(0).process;
         for index in 0..self.threads.len {
             let thread = self.threads.ids[index];
-            if !self.is_alive(thread) {
-                continue;
-            }
-            let id = self.thread_id(thread);
-            let list = &mut self.thread_list;
-            let separator = if list.is_empty() { "" } else { "," };
-            if list.push_whole(format_args!("{separator}{id}")).is_err() {
-                break;
+            if self.is_alive(thread) {
+                let list = &mut self.thread_list;
+                list.ids[list.len] = thread;
+                list.len += 1;
             }
         }
     }
@@ -285,21 +323,22 @@ impl<P: Platform> Session<'_, P> {
     /// `qfThreadInfo` starts the list of threads.
     #[doc(alias = "GDB_HandleQueryfThreadInfo")]
     pub fn query_first_threads(&mut self) -> Reply {
-        if self.thread_list.is_empty() {
+        if self.thread_list.len == 0 {
             self.list_threads();
         }
         self.query_next_threads()
     }
 
-    /// `qsThreadInfo` continues the list.
+    /// `qsThreadInfo` continues the list. Its last part has no threads.
     #[doc(alias("GDB_HandleQuerysThreadInfo", "GDB_SendThreadData"))]
     pub fn query_next_threads(&mut self) -> Reply {
         const MOST: usize = CONTENT_SIZE - 1;
 
         let context = &mut *self.context;
-        let list = context.thread_list.as_bytes();
-        let offset = context.thread_list_position;
-        let rest = list.get(offset..).unwrap_or_default();
+        let list = &mut context.thread_list;
+        let mut text = Text::new();
+        list.write(&mut text);
+        let rest = text.as_bytes().get(list.position..).unwrap_or_default();
         let length = if rest.len() <= MOST {
             rest.len()
         } else {
@@ -307,14 +346,13 @@ impl<P: Platform> Session<'_, P> {
             let comma = rest[..=MOST].iter().rposition(|&byte| byte == b',');
             comma.unwrap_or(0).saturating_sub(1)
         };
-        let is_last = rest.is_empty();
-        context.packet.set_part(list, (offset, length), true);
-        if is_last {
-            context.thread_list_position = 0;
-            context.thread_list.clear();
+        if rest.is_empty() {
+            list.clear();
         } else {
-            context.thread_list_position += length;
+            list.position += length;
         }
+        let kind = if rest.is_empty() { b"l" } else { b"m" };
+        context.packet.start().push(kind).push(&rest[..length]);
         self.send_packet()
     }
 
