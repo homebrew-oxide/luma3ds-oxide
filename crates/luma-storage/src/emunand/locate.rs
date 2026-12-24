@@ -87,7 +87,10 @@ pub(crate) fn locate(
         })
     };
     let mut found = |index| try_index(index).map(|emunand| (index, emunand));
-    found(index).or_else(|| found(0))
+    match found(index) {
+        None if index != 0 => found(0),
+        result => result,
+    }
 }
 
 #[cfg(test)]
@@ -176,6 +179,14 @@ mod tests {
     fn needs_a_readable_card() {
         assert_eq!(locate(0, OLD, false, |_| None), None);
         let mut sectors = Vec::new();
+        let mut read = card(0x200_0000, &[]);
+        let result = locate(0, OLD, false, |sector| {
+            sectors.push(sector);
+            read(sector)
+        });
+        assert_eq!((result, &sectors[..]), (None, &[0, 1, OLD][..]));
+
+        sectors.clear();
         let mut read = card(0x200_0000, &[]);
         let result = locate(1, OLD, false, |sector| {
             sectors.push(sector);
