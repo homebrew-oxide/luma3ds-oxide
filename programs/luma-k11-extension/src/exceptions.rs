@@ -278,7 +278,7 @@ unsafe extern "C" fn copy_readable(target: *mut u8, source: u32, size: u32) -> u
     )
 }
 
-const COPY_READABLE_SIZE: u32 = 14 * 4;
+const COPY_READABLE_SIZE: u32 = 12 * 4;
 
 const MODE_MASK: u32 = 0x1F;
 const USER_MODE: u32 = 0x10;
