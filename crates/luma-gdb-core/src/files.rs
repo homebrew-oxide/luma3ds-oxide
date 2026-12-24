@@ -10,6 +10,7 @@ use crate::Errno;
 use crate::context::Session;
 use crate::packet::{CONTENT_SIZE, Reply};
 use crate::platform::Platform;
+use crate::query::Command;
 use crate::request::{Request, unescape};
 
 /// Most files that a client can have open.
@@ -121,7 +122,7 @@ impl FilePath {
         let bytes = bytes
             .get_mut(..digits.len() / 2)
             .ok_or(FileError::NameTooLong)?;
-        let size = Request::new(digits, digits.len()).decode_hex(bytes);
+        let size = Request::new(digits).decode_hex(bytes);
         let mut path = [0; PATH_SIZE + 1];
         let units = utf8_to_utf16(&mut path[..PATH_SIZE], &bytes[..size]);
         if units.ok_or(FileError::Invalid)? >= PATH_SIZE {
@@ -131,30 +132,35 @@ impl FilePath {
     }
 }
 
-impl<P: Platform> Session<'_, P> {
+impl<'s, P: Platform> Session<'s, P> {
     /// `vFile` does something with a file.
     #[doc(alias = "GDB_HandleVerboseFile")]
-    pub fn handle_file(&mut self, request: Request<'_>) -> Reply {
-        let (operation, Some(request)) = request.split(|byte| byte == b':') else {
-            return self.reply_error(Errno::Malformed);
-        };
-        match operation {
-            b"open" => self.open_file(request),
-            b"close" => self.close_file(request),
-            b"pread" => self.read_file(request),
-            b"pwrite" => self.write_file(request),
-            b"fstat" => self.describe_file(request),
-            b"unlink" => self.delete_file(request),
-            b"readlink" if request.is_empty() => self.reply_error(Errno::Malformed),
+    const FILES: [(&'static str, Command<'s, P>); 8] = [
+        ("open", Self::open_file),
+        ("close", Self::close_file),
+        ("pread", Self::read_file),
+        ("pwrite", Self::write_file),
+        ("fstat", Self::describe_file),
+        ("unlink", Self::delete_file),
+        ("readlink", |session, request| {
+            if request.is_empty() {
+                return Err(Errno::Malformed);
+            }
             // There are no links.
-            b"readlink" => self.reply(format_args!("F0;")),
-            b"setfs" => match request.hex::<1>(0) {
-                // All processes see the same files.
-                Some(_) => self.reply_done(Ok(())),
-                None => self.reply_error(Errno::Malformed),
-            },
-            _ => self.reply_empty(),
+            session.reply_text("F0;")
+        }),
+        ("setfs", |session, request| {
+            // All processes see the same files.
+            request.hex(b"\0")?;
+            session.reply_done(Ok(()))
+        }),
+    ];
+
+    pub fn handle_file(&mut self, request: Request<'_>) -> Reply {
+        if !request.text().contains(&b':') {
+            return Err(Errno::Malformed);
         }
+        self.run_named(&Self::FILES, b":", request)
     }
 
     #[doc(alias = "GDB_TioReplyErrno")]
@@ -175,13 +181,9 @@ impl<P: Platform> Session<'_, P> {
 
     #[doc(alias = "GDB_HandleTioOpen")]
     fn open_file(&mut self, request: Request<'_>) -> Reply {
-        let (path, Some(rest)) = request.split(|byte| byte == b',') else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let (path, rest) = request.split(b",");
         // There are no permissions to set for new files.
-        let Some(([mode, _permissions], _)) = rest.hex(0) else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let ([mode, _permissions], _) = rest.ok_or(Errno::Malformed)?.hex(b",\0")?;
         let file = self.open_path(path, mode);
         self.reply_number(file)
     }
@@ -215,9 +217,7 @@ impl<P: Platform> Session<'_, P> {
 
     #[doc(alias = "GDB_HandleTioClose")]
     fn close_file(&mut self, request: Request<'_>) -> Reply {
-        let Some(([number], _)) = request.hex(0) else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let ([number], _) = request.hex(b"\0")?;
         let file = self.files.slot(number).and_then(Option::take);
         let result = file
             .ok_or(FileError::BadFile)
@@ -231,9 +231,7 @@ impl<P: Platform> Session<'_, P> {
         const HEADER: usize = 10;
         const MOST: usize = CONTENT_SIZE - 4 - HEADER;
 
-        let Some(([number, size, offset], _)) = request.hex(0) else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let ([number, size, offset], _) = request.hex(b",,\0")?;
         let platform = self.platform;
         let mut buffer = [0; MOST];
         let result = self.files.get(number).and_then(|file| {
@@ -247,29 +245,27 @@ impl<P: Platform> Session<'_, P> {
             Err(error) => return self.reply_file_error(error),
         };
         let size = escaped_part(data);
-        self.reply_with(|packet| {
-            core::fmt::Write::write_fmt(packet, format_args!("F{size:08x};"))?;
-            data[..size].iter().try_for_each(|&byte| {
-                if is_special(byte) {
-                    packet.push(&[b'}', byte ^ 0x20])
-                } else {
-                    packet.push(&[byte])
-                }
-            })
-        })
+        let packet = self.packet.start();
+        packet.format(format_args!("F{size:08x};"));
+        for &(mut byte) in &data[..size] {
+            if is_special(byte) {
+                packet.push(b"}");
+                byte ^= 0x20;
+            }
+            packet.push(&[byte]);
+        }
+        self.send_packet()
     }
 
     #[doc(alias = "GDB_HandleTioWrite")]
     fn write_file(&mut self, request: Request<'_>) -> Reply {
-        let Some(([number, offset], rest)) = request.hex(b',') else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let ([number, offset], rest) = request.hex(b",,")?;
         if rest.is_empty() {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
         let content = rest.skip(1);
         let mut data = [0; CONTENT_SIZE];
-        let size = unescape(content, content.data().len(), &mut data);
+        let size = unescape(content, content.data(self.behind).len(), &mut data);
 
         let platform = self.platform;
         let result = self.files.get(number).and_then(|file| {
@@ -288,7 +284,7 @@ impl<P: Platform> Session<'_, P> {
         const DESCRIPTION: usize = 64;
 
         if request.is_empty() {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
         let platform = self.platform;
         let result = FilePath::parse(request.text()).and_then(|FilePath(path)| {
@@ -299,10 +295,14 @@ impl<P: Platform> Session<'_, P> {
             .map_err(FileError::from)
         });
         match result {
-            Ok(()) => self.reply_with(|packet| {
-                let mut content = b"F0;".iter().cycle().take(3 + DESCRIPTION);
-                content.try_for_each(|&byte| packet.push(&[byte]))
-            }),
+            Ok(()) => {
+                let packet = self.packet.start();
+                for _ in 0..(3 + DESCRIPTION) / 3 {
+                    packet.push(b"F0;");
+                }
+                packet.push(&b"F0;"[..(3 + DESCRIPTION) % 3]);
+                self.send_packet()
+            }
             Err(error) => self.reply_file_error(error),
         }
     }
@@ -310,7 +310,7 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_HandleTioUnlink")]
     fn delete_file(&mut self, request: Request<'_>) -> Reply {
         if request.is_empty() {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
         let result = FilePath::parse(request.text())
             .and_then(|FilePath(path)| Ok(self.platform.delete_file(&path)?));

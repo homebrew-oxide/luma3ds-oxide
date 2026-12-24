@@ -8,35 +8,37 @@ use crate::Errno;
 use crate::context::{Flags, Session};
 use crate::platform::Platform;
 use crate::request::{BUFFER_SIZE, Request};
+use crate::text::append;
 
 /// Longest content of a packet.
 pub(crate) const CONTENT_SIZE: usize = BUFFER_SIZE - 4;
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
-/// The connection is of no use any more and has to be closed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Closed;
-
-impl From<fmt::Error> for Closed {
+impl From<fmt::Error> for Errno {
     fn from(_: fmt::Error) -> Self {
-        Self
+        Self::Closed
     }
 }
 
-/// How many bytes went to the client.
-pub(crate) type Reply = Result<usize, Closed>;
+pub(crate) type Reply = Result<(), Errno>;
 
 /// The last packet that was sent.
 pub(crate) struct Packet {
-    bytes: [u8; BUFFER_SIZE],
     len: usize,
+    /// Something did not fit, so this cannot be sent.
+    is_too_long: bool,
+    /// Text is for the user and goes out as hexadecimal digits.
+    is_output: bool,
+    bytes: [u8; BUFFER_SIZE],
 }
 
 impl Packet {
     pub const fn new() -> Self {
         Self {
-            bytes: [0; BUFFER_SIZE],
             len: 0,
+            is_too_long: false,
+            is_output: false,
+            bytes: [0; BUFFER_SIZE],
         }
     }
 
@@ -45,70 +47,91 @@ impl Packet {
         self.len = 0;
     }
 
-    fn start(&mut self) {
+    /// Starts a new packet. Whether everything fits shows when it is sent.
+    pub fn start(&mut self) -> &mut Self {
         self.bytes[0] = b'$';
         self.len = 1;
+        self.is_too_long = false;
+        self.is_output = false;
+        self
     }
 
-    pub fn push(&mut self, data: &[u8]) -> fmt::Result {
-        let content = &mut self.bytes[..=CONTENT_SIZE];
-        let room = content[self.len..].get_mut(..data.len());
-        room.ok_or(fmt::Error)?.copy_from_slice(data);
-        self.len += data.len();
-        Ok(())
+    /// Starts a packet with text for the user.
+    pub fn start_output(&mut self) -> &mut Self {
+        self.start().is_output = true;
+        self
+    }
+
+    pub fn push(&mut self, data: &[u8]) {
+        if append(&mut self.bytes[..=CONTENT_SIZE], &mut self.len, data).is_err() {
+            self.is_too_long = true;
+        }
     }
 
     #[doc(alias = "GDB_EncodeHex")]
-    pub fn push_hex(&mut self, data: &[u8]) -> fmt::Result {
-        data.iter().try_for_each(|byte| {
-            let digits = [byte >> 4, byte & 0xf].map(|digit| HEX_DIGITS[usize::from(digit)]);
-            self.push(&digits)
-        })
+    #[inline(never)]
+    pub fn push_hex(&mut self, data: &[u8]) {
+        for &byte in data {
+            self.push(&hex_digits(byte));
+        }
     }
 
-    fn finish(&mut self) -> &[u8] {
-        let sum = checksum(&self.bytes[1..self.len]);
-        let digits = [sum >> 4, sum & 0xf].map(|digit| HEX_DIGITS[usize::from(digit)]);
-        self.bytes[self.len..][..3].copy_from_slice(&[b'#', digits[0], digits[1]]);
+    /// Adds text that is for the user or not, depending on the start.
+    #[inline(never)]
+    pub fn push_text(&mut self, text: &[u8]) {
+        // Four less than what there is room for, like in the original.
+        const END: usize = 1 + CONTENT_SIZE - 4;
+
+        if !self.is_output {
+            self.push(text);
+        } else if self.len + 2 * text.len() > END {
+            self.is_too_long = true;
+        } else {
+            self.push_hex(text);
+        }
+    }
+
+    /// How many characters there are for the user so far.
+    pub fn output_len(&self) -> usize {
+        (self.len - 1) / 2
+    }
+
+    #[inline(never)]
+    pub fn format(&mut self, content: fmt::Arguments<'_>) {
+        // This does not fail, see `write_str`.
+        let _ = self.write_fmt(content);
+    }
+
+    /// Makes a packet with the part of `data` that the client asked for.
+    ///
+    /// The last part starts with `l`, all others with `m`. With `ends_empty` the last part has no
+    /// data.
+    #[doc(alias = "GDB_SendStreamData")]
+    #[inline(never)]
+    pub fn set_part(&mut self, data: &[u8], (offset, length): (usize, usize), ends_empty: bool) {
+        let rest = data.get(offset..).unwrap_or_default();
+        let length = length.min(CONTENT_SIZE - 1);
+        let is_last = rest.is_empty() || (!ends_empty && length >= rest.len());
+        self.start().push(if is_last { b"l" } else { b"m" });
+        self.push(&rest[..length.min(rest.len())]);
+    }
+
+    fn finish(&mut self) {
+        let [high, low] = hex_digits(checksum(&self.bytes[1..self.len]));
+        self.bytes[self.len..][..3].copy_from_slice(&[b'#', high, low]);
         self.len += 3;
-        self.as_bytes()
-    }
-
-    fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..self.len]
     }
 }
 
 impl Write for Packet {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.push(text.as_bytes())
+        self.push_text(text.as_bytes());
+        Ok(())
     }
 }
 
-/// Text for the user, which goes out as hexadecimal digits.
-pub(crate) struct Output<'a>(&'a mut Packet);
-
-impl Output<'_> {
-    /// How many characters there are so far.
-    pub fn len(&self) -> usize {
-        (self.0.len - 1) / 2
-    }
-
-    pub fn push(&mut self, text: &[u8]) -> fmt::Result {
-        // Four less than what there is room for, like in the original.
-        const END: usize = 1 + CONTENT_SIZE - 4;
-
-        if self.0.len + 2 * text.len() > END {
-            return Err(fmt::Error);
-        }
-        self.0.push_hex(text)
-    }
-}
-
-impl Write for Output<'_> {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.push(text.as_bytes())
-    }
+fn hex_digits(byte: u8) -> [u8; 2] {
+    [byte >> 4, byte & 0xf].map(|digit| HEX_DIGITS[usize::from(digit)])
 }
 
 #[doc(alias = "GDB_ComputeChecksum")]
@@ -130,11 +153,11 @@ impl<P: Platform> Session<'_, P> {
     /// Takes the next packet into `buffer`, with a zero in place of the `#`. Only call this when
     /// there is something to read.
     #[doc(alias = "GDB_ReceivePacket")]
-    pub fn receive(&mut self, buffer: &mut [u8; BUFFER_SIZE + 2]) -> Result<Received, Closed> {
-        let socket = self.socket.ok_or(Closed)?;
+    pub fn receive(&mut self, buffer: &mut [u8; BUFFER_SIZE + 2]) -> Result<Received, Errno> {
+        let socket = self.socket.ok_or(Errno::Closed)?;
         let platform = self.platform;
         let peek = |buffer: &mut [u8]| match platform.peek(socket, buffer) {
-            Ok(0) | Err(_) => Err(Closed),
+            Ok(0) | Err(_) => Err(Errno::Closed),
             Ok(len) => Ok(len),
         };
         let has_no_ack_mode = self.flags.contains(Flags::NO_ACK);
@@ -142,7 +165,7 @@ impl<P: Platform> Session<'_, P> {
         let mut len = peek(&mut buffer[..BUFFER_SIZE])?;
         if buffer[0] == b'+' && !self.is_acknowledged {
             if has_no_ack_mode {
-                return Err(Closed);
+                return Err(Errno::Closed);
             }
             self.take_byte()?;
             if len == 1 {
@@ -164,16 +187,16 @@ impl<P: Platform> Session<'_, P> {
             b'$' => {
                 // A packet has to arrive in one piece.
                 let end = buffer[..len].iter().position(|&byte| byte == b'#');
-                let end = end.ok_or(Closed)?;
+                let end = end.ok_or(Errno::Closed)?;
                 let size = platform.receive(socket, &mut buffer[..end + 3]);
                 let mut expected = [0];
-                let digits = Request::new(&buffer[end + 1..], 2);
+                let digits = Request::new(&buffer[end + 1..]);
                 if size != Ok(end + 3)
                     || digits.decode_hex(&mut expected) != 1
                     || checksum(&buffer[1..end]) != expected[0]
                 {
                     if has_no_ack_mode {
-                        return Err(Closed);
+                        return Err(Errno::Closed);
                     }
                     self.send_raw(b"-")?;
                     return Ok(Received::Nothing);
@@ -203,101 +226,86 @@ impl<P: Platform> Session<'_, P> {
     }
 
     /// Drops a byte that was only looked at so far.
-    fn take_byte(&self) -> Result<(), Closed> {
-        let socket = self.socket.ok_or(Closed)?;
+    fn take_byte(&self) -> Reply {
+        let socket = self.socket.ok_or(Errno::Closed)?;
         match self.platform.receive(socket, &mut [0]) {
             Ok(1) => Ok(()),
-            _ => Err(Closed),
+            _ => Err(Errno::Closed),
         }
     }
 
     fn send_raw(&self, data: &[u8]) -> Reply {
-        let socket = self.socket.ok_or(Closed)?;
-        self.platform.send(socket, data).map_err(|_| Closed)
+        let socket = self.socket.ok_or(Errno::Closed)?;
+        match self.platform.send(socket, data) {
+            Ok(_) => Ok(()),
+            Err(_) => Err(Errno::Closed),
+        }
     }
 
     fn send_again(&self) -> Reply {
-        if self.packet.len == 0 {
-            return Ok(0);
+        match &self.packet.bytes[..self.packet.len] {
+            [] => Ok(()),
+            packet => self.send_raw(packet),
         }
-        self.send_raw(self.packet.as_bytes())
     }
 
-    /// Sends a packet with the content that `write` makes.
+    /// Sends the packet that was made.
     #[doc(alias = "GDB_SendPacket")]
-    pub fn reply_with(&mut self, write: impl FnOnce(&mut Packet) -> fmt::Result) -> Reply {
-        let socket = self.socket.ok_or(Closed)?;
-        let platform = self.platform;
-        self.packet.start();
-        write(&mut self.packet)?;
-        platform
-            .send(socket, self.packet.finish())
-            .map_err(|_| Closed)
+    #[inline(never)]
+    pub fn send_packet(&mut self) -> Reply {
+        if self.packet.is_too_long {
+            return Err(Errno::Closed);
+        }
+        self.packet.finish();
+        self.send_again()
     }
 
     #[doc(alias = "GDB_SendFormattedPacket")]
+    #[inline(never)]
     pub fn reply(&mut self, content: fmt::Arguments<'_>) -> Reply {
-        self.reply_with(|packet| packet.write_fmt(content))
+        self.packet.start().format(content);
+        self.send_packet()
+    }
+
+    /// Sends bytes as hexadecimal digits after `start`.
+    #[inline(never)]
+    pub fn reply_hex(&mut self, start: &[u8], data: &[u8]) -> Reply {
+        self.packet.start().push(start);
+        self.packet.push_hex(data);
+        self.send_packet()
+    }
+
+    pub fn reply_text(&mut self, text: &str) -> Reply {
+        self.reply_hex(text.as_bytes(), b"")
     }
 
     /// Sends text for the user as hexadecimal digits.
     #[doc(alias = "GDB_SendHexPacket")]
-    pub fn reply_output(&mut self, write: impl FnOnce(&mut Output<'_>) -> fmt::Result) -> Reply {
-        self.reply_with(|packet| write(&mut Output(packet)))
+    #[inline(never)]
+    pub fn reply_output(&mut self, content: fmt::Arguments<'_>) -> Reply {
+        self.packet.start_output().format(content);
+        self.send_packet()
     }
 
     /// Shows text in the console of the debugger, without an answer to a packet.
     #[doc(alias = "GDB_SendDebugString")]
-    pub fn print(&mut self, text: &str) -> Reply {
-        self.reply_with(|packet| {
-            packet.push(b"O")?;
-            packet.push_hex(text.as_bytes())
-        })
+    pub fn print(&mut self, text: &[u8]) -> Reply {
+        self.reply_hex(b"O", text)
     }
 
     /// Tells the client that something is not supported.
     #[doc(alias("GDB_ReplyEmpty", "GDB_HandleUnsupported"))]
     pub fn reply_empty(&mut self) -> Reply {
-        self.reply(format_args!(""))
+        self.reply_text("")
     }
 
     #[doc(alias = "GDB_ReplyOk")]
     pub fn reply_ok(&mut self) -> Reply {
-        self.reply(format_args!("OK"))
+        self.reply_text("OK")
     }
 
     #[doc(alias = "GDB_ReplyErrno")]
     pub fn reply_error(&mut self, error: Errno) -> Reply {
-        self.reply(format_args!("E{:02x}", error as u8))
+        self.reply_hex(b"E", &[error as u8])
     }
-
-    /// Answers with `OK` or the error.
-    pub fn reply_result(&mut self, result: Result<(), Errno>) -> Reply {
-        match result {
-            Ok(()) => self.reply_ok(),
-            Err(error) => self.reply_error(error),
-        }
-    }
-}
-
-/// Sends the part of `data` that the client asked for.
-///
-/// The last part starts with `l`, all others with `m`. With `ends_empty` the last part has no data.
-#[doc(alias = "GDB_SendStreamData")]
-pub(crate) fn send_part<P: Platform>(
-    platform: &P,
-    socket: Option<P::Socket>,
-    packet: &mut Packet,
-    data: &[u8],
-    (offset, length): (usize, usize),
-    ends_empty: bool,
-) -> Reply {
-    let rest = data.get(offset..).unwrap_or_default();
-    let is_last = rest.is_empty() || (!ends_empty && length.min(CONTENT_SIZE - 1) >= rest.len());
-    let part = &rest[..length.min(CONTENT_SIZE - 1).min(rest.len())];
-    packet.start();
-    packet.push(if is_last { b"l" } else { b"m" })?;
-    packet.push(part)?;
-    let socket = socket.ok_or(Closed)?;
-    platform.send(socket, packet.finish()).map_err(|_| Closed)
 }

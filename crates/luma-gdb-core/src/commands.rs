@@ -2,15 +2,14 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! Commands that the user enters after `monitor`.
 
-use core::fmt::Write;
-
 use ctru_sys::ResultCode;
 use ctru_sys::svc::ThreadContextFlags;
 
 use crate::breakpoints::{ARM_BREAKPOINT, THUMB_BREAKPOINT};
 use crate::context::Session;
-use crate::packet::{CONTENT_SIZE, Output, Reply};
+use crate::packet::{CONTENT_SIZE, Packet, Reply};
 use crate::platform::Platform;
+use crate::query::{Command, find};
 use crate::registers::{CPSR, IS_THUMB, PC, R0, R12};
 use crate::request::{Base, Request, is_space};
 use crate::text::until_zero;
@@ -45,7 +44,22 @@ fn single_number(request: Request<'_>) -> Result<u32, Errno> {
     Ok(value as u32)
 }
 
-impl<P: Platform> Session<'_, P> {
+impl<'s, P: Platform> Session<'s, P> {
+    const MONITOR: [(&'static str, Command<'s, P>); 10] = [
+        ("convertvatopa", Self::convert_address),
+        ("syncrequestinfo", Self::show_sync_request),
+        ("translatehandle", Self::show_handle),
+        ("listallhandles", Self::list_handles),
+        ("getmmuconfig", Self::show_tables),
+        ("getmemregions", |session, _| session.show_memory_map()),
+        ("flushcaches", Self::flush_caches),
+        ("toggleextmemaccess", |session, _| {
+            session.toggle_system_memory()
+        }),
+        ("catchsvc", Self::catch_syscalls),
+        ("getthreadpriority", |session, _| session.show_priority()),
+    ];
+
     /// `qRcmd` runs a command. Its text comes as hexadecimal digits.
     #[doc(alias = "GDB_HandleQueryRcmd")]
     pub fn query_command(&mut self, request: Request<'_>) -> Reply {
@@ -57,36 +71,27 @@ impl<P: Platform> Session<'_, P> {
             || !digits.len().is_multiple_of(2)
             || request.decode_hex(&mut command[..size]) != size
         {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
-        let command = Request::new(&command, size);
-        let (name, rest) = command.split(is_space);
+        let command = Request::new(&command);
+        let (name, rest) = command.split(b" \t\n\x0b\x0c\r");
         let mut arguments = rest.unwrap_or(command.skip(name.len()));
         while is_space(arguments.at(0)) {
             arguments = arguments.skip(1);
         }
-
-        match name {
-            b"convertvatopa" => self.convert_address(arguments),
-            b"syncrequestinfo" => self.show_sync_request(arguments),
-            b"translatehandle" => self.show_handle(arguments),
-            b"listallhandles" => self.list_handles(arguments),
-            b"getmmuconfig" => self.show_tables(arguments),
-            b"getmemregions" => self.show_memory_map(),
-            b"flushcaches" => self.flush_caches(arguments),
-            b"toggleextmemaccess" => self.toggle_system_memory(),
-            b"catchsvc" => self.catch_syscalls(arguments),
-            b"getthreadpriority" => self.show_priority(),
-            _ => self.reply_text("Unrecognized command.\n"),
+        match find(&Self::MONITOR, name) {
+            Some(command) => command(self, arguments),
+            None => self.show("Unrecognized command.\n"),
         }
     }
 
-    fn reply_text(&mut self, text: &str) -> Reply {
-        self.reply_output(|output| output.write_str(text))
+    /// Shows text to the user.
+    fn show(&mut self, text: &str) -> Reply {
+        self.reply_hex(b"", text.as_bytes())
     }
 
     fn reply_code(&mut self, code: ResultCode) -> Reply {
-        self.reply_output(|output| writeln!(output, "An error occured: {:08X}", code.0))
+        self.reply_output(format_args!("An error occured: {:08X}\n", code.0))
     }
 
     #[doc(alias = "GDB_HandleRemoteCommandConvertVAToPA")]
@@ -97,15 +102,14 @@ impl<P: Platform> Session<'_, P> {
         const MIRROR: u32 = 1 << 31;
 
         let number = arguments.number(Base::Any, u32::MAX.into());
-        let Some((address, _)) = number.filter(|_| !arguments.is_empty()) else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let number = number.filter(|_| !arguments.is_empty());
+        let (address, _) = number.ok_or(Errno::Malformed)?;
         let address = address as u32;
         let physical = if address >= SYSTEM {
             self.platform.physical_address(address).unwrap_or(0)
         } else {
             let Ok(process) = self.platform.open_process(self.process) else {
-                return self.reply_text(INVALID_PROCESS);
+                return self.show(INVALID_PROCESS);
             };
             match self.platform.physical_address_in(&process, address) {
                 Ok(physical) => physical,
@@ -113,30 +117,29 @@ impl<P: Platform> Session<'_, P> {
             }
         };
         let mirror = physical | MIRROR;
-        self.reply_output(|output| {
-            writeln!(
-                output,
-                "va: 0x{address:08X}, pa: 0x{physical:08X}, b31: 0x{mirror:08X}"
-            )
-        })
+        self.reply_output(format_args!(
+            "va: 0x{address:08X}, pa: 0x{physical:08X}, b31: 0x{mirror:08X}\n"
+        ))
     }
 
     /// Tells which service the selected thread waits for.
     #[doc(alias = "GDB_HandleRemoteCommandSyncRequestInfo")]
     fn show_sync_request(&mut self, arguments: Request<'_>) -> Reply {
         if !arguments.is_empty() {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
         let thread = self.select_thread();
         if thread == 0 {
-            return self.reply_text("Cannot run this command without a selected thread.\n");
+            return self.show("Cannot run this command without a selected thread.\n");
         }
         match self.sync_request(thread) {
-            Ok((name, header, address)) => self.reply_output(|output| {
-                output.push(until_zero(&name))?;
-                writeln!(output, " 0x{header:x}, 0x{address:08x}")
-            }),
-            Err(message) => self.reply_text(message),
+            Ok((name, header, address)) => {
+                let packet = self.packet.start_output();
+                packet.push_text(until_zero(&name));
+                packet.format(format_args!(" 0x{header:x}, 0x{address:08x}\n"));
+                self.send_packet()
+            }
+            Err(message) => self.show(message),
         }
     }
 
@@ -183,18 +186,16 @@ impl<P: Platform> Session<'_, P> {
 
     #[doc(alias = "GDB_HandleRemoteCommandTranslateHandle")]
     fn show_handle(&mut self, arguments: Request<'_>) -> Reply {
-        let handle = match single_number(arguments) {
-            Ok(handle) => handle,
-            Err(error) => return self.reply_error(error),
-        };
+        let handle = single_number(arguments)?;
         let Ok(process) = self.platform.open_process(self.process) else {
-            return self.reply_text(INVALID_PROCESS);
+            return self.show(INVALID_PROCESS);
         };
         let Ok(handle) = self.platform.copy_handle(&process, handle) else {
-            return self.reply_text(INVALID_HANDLE);
+            return self.show(INVALID_HANDLE);
         };
         let description = self.platform.describe_handle(&handle);
-        self.reply_output(|output| write_handle(output, &description))
+        push_handle(self.packet.start_output(), &description);
+        self.send_packet()
     }
 
     #[doc(alias = "GDB_HandleRemoteCommandListAllHandles")]
@@ -203,77 +204,76 @@ impl<P: Platform> Session<'_, P> {
         const LAST_START: usize = 512 - 20;
 
         let class_token = if arguments.is_empty() {
-            Ok(0)
+            0
         } else {
-            single_number(arguments)
-        };
-        let class_token = match class_token {
-            Ok(class_token) => class_token,
-            Err(error) => return self.reply_error(error),
+            single_number(arguments)?
         };
         let Ok(process) = self.platform.open_process(self.process) else {
-            return self.reply_text(INVALID_PROCESS);
+            return self.show(INVALID_PROCESS);
         };
         let mut handles = [0; HANDLES];
         let count = self
             .platform
             .process_handles(&process, class_token, &mut handles);
         let count = match count {
-            Ok(0) => return self.reply_text("Process has no handles ?\n"),
+            Ok(0) => return self.show("Process has no handles ?\n"),
             Ok(count) => count,
             Err(code) => return self.reply_code(code),
         };
-        self.reply_output(|output| {
-            writeln!(output, "Found {count} handles.")?;
-            for (index, handle) in handles.iter().take(count).enumerate() {
-                if output.len() >= LAST_START {
-                    break;
-                }
-                let is_first = index % 8 == 0;
-                let separator = if is_first { "" } else { ", " };
-                write!(output, "{separator}0x{handle:08X}")?;
-                if index % 8 == 7 {
-                    output.write_str("\n")?;
-                }
+        let packet = self.packet.start_output();
+        packet.format(format_args!("Found {count} handles.\n"));
+        for (index, handle) in handles.iter().take(count).enumerate() {
+            if packet.output_len() >= LAST_START {
+                break;
             }
-            Ok(())
-        })
+            let separator = if index % 8 == 0 { "" } else { ", " };
+            packet.format(format_args!("{separator}0x{handle:08X}"));
+            if index % 8 == 7 {
+                packet.push_text(b"\n");
+            }
+        }
+        self.send_packet()
     }
 
     #[doc(alias = "GDB_HandleRemoteCommandGetMmuConfig")]
     fn show_tables(&mut self, arguments: Request<'_>) -> Reply {
         if !arguments.is_empty() {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
         let platform = self.platform;
         let Ok(process) = platform.open_process(self.process) else {
-            return self.reply_text(INVALID_PROCESS);
+            return self.show(INVALID_PROCESS);
         };
-        self.reply_output(|output| {
-            writeln!(output, "TTBCR = {}", platform.table_control())?;
-            writeln!(output, "TTBR0 = 0x{:08x}", platform.process_table(&process))?;
-            output.write_str("TTBR1 =")?;
-            for core in 0..platform.cores() {
-                let separator = if core == 0 { "" } else { " /" };
-                write!(output, "{separator} 0x{:08x}", platform.kernel_table(core))?;
-            }
-            output.write_str("\n")
-        })
+        let packet = self.packet.start_output();
+        packet.format(format_args!(
+            "TTBCR = {}\nTTBR0 = 0x{:08x}\nTTBR1 =",
+            platform.table_control(),
+            platform.process_table(&process)
+        ));
+        for core in 0..platform.cores() {
+            let separator = if core == 0 { "" } else { " /" };
+            let table = platform.kernel_table(core);
+            packet.format(format_args!("{separator} 0x{table:08x}"));
+        }
+        packet.push_text(b"\n");
+        self.send_packet()
     }
 
     #[doc(alias = "GDB_HandleRemoteCommandGetMemRegions")]
     fn show_memory_map(&mut self) -> Reply {
         let platform = self.platform;
         let Ok(process) = platform.open_process(self.process) else {
-            return self.reply_text(INVALID_PROCESS);
+            return self.show(INVALID_PROCESS);
         };
-        self.reply_output(|output| platform.write_memory_map(&process, CONTENT_SIZE / 2, output))
+        let packet = self.packet.start_output();
+        platform.write_memory_map(&process, CONTENT_SIZE / 2, packet)?;
+        self.send_packet()
     }
 
     #[doc(alias = "GDB_HandleRemoteCommandFlushCaches")]
     fn flush_caches(&mut self, arguments: Request<'_>) -> Reply {
         if !arguments.is_empty() {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
         self.platform.flush_caches();
         self.reply_ok()
@@ -282,7 +282,7 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_HandleRemoteCommandToggleExternalMemoryAccess")]
     fn toggle_system_memory(&mut self) -> Reply {
         self.has_system_memory = !self.has_system_memory;
-        self.reply_text(if self.has_system_memory {
+        self.show(if self.has_system_memory {
             "External memory access enabled successfully.\n"
         } else {
             "External memory access disabled successfully.\n"
@@ -293,7 +293,9 @@ impl<P: Platform> Session<'_, P> {
     fn show_priority(&mut self) -> Reply {
         let thread = self.selected_thread as i32;
         let priority = self.thread_priority(self.selected_thread);
-        self.reply_output(|output| writeln!(output, "Thread ({thread}) priority: 0x{priority:02X}"))
+        self.reply_output(format_args!(
+            "Thread ({thread}) priority: 0x{priority:02X}\n"
+        ))
     }
 
     /// Selects the supervisor calls that the process stops at: `0` for none, `1` for all, or a
@@ -301,17 +303,15 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias("GDB_HandleQueryCatchSyscalls", "GDB_HandleRemoteCommandCatchSvc"))]
     pub fn catch_syscalls(&mut self, request: Request<'_>) -> Reply {
         let mask = match (request.at(0), request.at(1)) {
-            (b'0', _) => Ok(None),
-            (b'1', b';') => parse_syscalls(request.skip(2)).map(Some),
-            (b'1', _) => Ok(Some([u32::MAX; 8])),
-            _ => Err(Errno::Malformed),
+            (b'0', _) => None,
+            (b'1', b';') => Some(parse_syscalls(request.skip(2))?),
+            (b'1', _) => Some([u32::MAX; 8]),
+            _ => return Err(Errno::Malformed),
         };
-        let result = mask.and_then(|mask| {
-            self.platform
-                .set_syscall_mask(self.process, mask.as_ref())
-                .map_err(|_| Errno::NotPermitted)
-        });
-        self.reply_result(result)
+        self.platform
+            .set_syscall_mask(self.process, mask.as_ref())
+            .map_err(|_| Errno::NotPermitted)?;
+        self.reply_ok()
     }
 }
 
@@ -321,7 +321,7 @@ fn parse_syscalls(mut request: Request<'_>) -> Result<[u32; 8], Errno> {
 
     let mut mask = [0; 8];
     loop {
-        let ([call], rest) = request.hex(b';').ok_or(Errno::Malformed)?;
+        let ([call], rest) = request.hex(b";")?;
         if call < END {
             mask[(call / 32) as usize] |= 1 << (31 - call % 32);
         }
@@ -332,27 +332,29 @@ fn parse_syscalls(mut request: Request<'_>) -> Result<[u32; 8], Errno> {
     }
 }
 
-fn write_handle(output: &mut Output<'_>, handle: &HandleDescription) -> core::fmt::Result {
+fn push_handle(packet: &mut Packet, handle: &HandleDescription) {
     let references = handle.references;
     let plural = if references == 1 { "" } else { "s" };
     let service = until_zero(&handle.service);
 
-    output.write_str("(")?;
-    output.push(until_zero(&handle.class))?;
-    write!(output, " *)0x{:08x} /* ", handle.address)?;
+    packet.push_text(b"(");
+    packet.push_text(until_zero(&handle.class));
+    packet.format(format_args!(" *)0x{:08x} /* ", handle.address));
+    let mut owner = None;
     if !service.is_empty() {
-        output.push(service)?;
-        write!(output, " handle, {references} reference{plural}")?;
+        packet.push_text(service);
+        packet.push_text(b" handle, ");
     } else if let Some(name) = &handle.process {
-        output.write_str("process: ")?;
-        output.push(until_zero(name))?;
-        write!(output, ", {references} reference{plural}")?;
+        packet.push_text(b"process: ");
+        packet.push_text(until_zero(name));
+        packet.push_text(b", ");
     } else {
-        write!(output, "{references} reference{plural}")?;
-        if let Some(name) = &handle.owner {
-            output.write_str(" owner: ")?;
-            output.push(until_zero(name))?;
-        }
+        owner = handle.owner.as_ref();
     }
-    output.write_str(" */\n")
+    packet.format(format_args!("{references} reference{plural}"));
+    if let Some(name) = owner {
+        packet.push_text(b" owner: ");
+        packet.push_text(until_zero(name));
+    }
+    packet.push_text(b" */\n");
 }

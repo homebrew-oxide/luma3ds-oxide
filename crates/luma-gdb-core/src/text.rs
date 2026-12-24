@@ -2,23 +2,41 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! Text in memory of a fixed size.
 
-use core::fmt;
+use core::fmt::{self, Write};
+use core::ops::{Deref, DerefMut};
 
-/// Bytes that are written one after the other.
+/// Bytes that are written one after the other, usually into an array.
 #[derive(Clone, Debug)]
-pub(crate) struct Text<const SIZE: usize> {
-    bytes: [u8; SIZE],
+pub(crate) struct Text<T: ?Sized = [u8]> {
     len: usize,
+    bytes: T,
 }
 
-impl<const SIZE: usize> Text<SIZE> {
+impl<const SIZE: usize> Text<[u8; SIZE]> {
     pub const fn new() -> Self {
         Self {
-            bytes: [0; SIZE],
             len: 0,
+            bytes: [0; SIZE],
         }
     }
+}
 
+/// All sizes share the code of the slice.
+impl<const SIZE: usize> Deref for Text<[u8; SIZE]> {
+    type Target = Text;
+
+    fn deref(&self) -> &Text {
+        self
+    }
+}
+
+impl<const SIZE: usize> DerefMut for Text<[u8; SIZE]> {
+    fn deref_mut(&mut self) -> &mut Text {
+        self
+    }
+}
+
+impl Text {
     pub const fn clear(&mut self) {
         self.len = 0;
     }
@@ -27,36 +45,47 @@ impl<const SIZE: usize> Text<SIZE> {
         self.len == 0
     }
 
-    pub const fn len(&self) -> usize {
-        self.len
-    }
-
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.len]
     }
 
-    /// Fails without a change if there is not enough room.
-    pub fn push(&mut self, data: &[u8]) -> fmt::Result {
-        let room = self.bytes[self.len..].get_mut(..data.len());
-        room.ok_or(fmt::Error)?.copy_from_slice(data);
-        self.len += data.len();
-        Ok(())
+    /// Adds something that always fits.
+    pub fn push(&mut self, data: &[u8]) {
+        let _ = append(&mut self.bytes, &mut self.len, data);
     }
 
-    /// Writes all of `write` or, if there is not enough room, nothing.
-    pub fn push_whole(&mut self, write: impl FnOnce(&mut Self) -> fmt::Result) -> fmt::Result {
+    /// Adds something that always fits.
+    pub fn format(&mut self, content: fmt::Arguments<'_>) {
+        let _ = self.push_whole(content);
+    }
+
+    /// Writes all of `content` or, if there is not enough room, nothing.
+    #[inline(never)]
+    pub fn push_whole(&mut self, content: fmt::Arguments<'_>) -> fmt::Result {
         let len = self.len;
-        write(self).inspect_err(|_| self.len = len)
+        self.write_fmt(content).inspect_err(|_| self.len = len)
     }
 }
 
-impl<const SIZE: usize> fmt::Write for Text<SIZE> {
+impl Write for Text {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.push(text.as_bytes())
+        append(&mut self.bytes, &mut self.len, text.as_bytes())
     }
+}
+
+/// Writes `data` behind the first `len` bytes. Fails without a change if there is not enough room.
+#[inline(never)]
+pub(crate) fn append(bytes: &mut [u8], len: &mut usize, data: &[u8]) -> fmt::Result {
+    let end = *len + data.len();
+    let room = bytes.get_mut(*len..end).ok_or(fmt::Error)?;
+    room.copy_from_slice(data);
+    *len = end;
+    Ok(())
 }
 
 /// The part of a name before the first zero.
+#[inline(never)]
 pub(crate) fn until_zero(name: &[u8]) -> &[u8] {
-    name.split(|&byte| byte == 0).next().unwrap_or_default()
+    let len = name.iter().position(|&byte| byte == 0);
+    &name[..len.unwrap_or(name.len())]
 }

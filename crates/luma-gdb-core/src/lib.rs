@@ -43,7 +43,7 @@ pub const PROCESSES: usize = 3;
 /// Port for the next application that starts.
 pub const NEXT_APPLICATION_PORT: u16 = FIRST_PORT + PROCESSES as u16;
 
-/// Error numbers of newlib, which `E` replies carry.
+/// Error numbers of newlib. The reply to a command that fails is `E` with this number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum Errno {
@@ -52,6 +52,8 @@ enum Errno {
     Fault = 14,
     Busy = 16,
     Invalid = 22,
+    /// The connection is of no use any more and has to be closed. This one is not sent.
+    Closed = 128,
     /// `EILSEQ`, for packets that make no sense.
     Malformed = 138,
 }

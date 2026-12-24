@@ -2,6 +2,9 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! Reading of received packets.
 
+use crate::Errno;
+use crate::text::until_zero;
+
 /// Largest packet that is received, with `$` and the checksum.
 #[doc(alias = "GDB_BUF_LEN")]
 pub(crate) const BUFFER_SIZE: usize = 1024 + 4;
@@ -9,13 +12,9 @@ pub(crate) const BUFFER_SIZE: usize = 1024 + 4;
 /// What follows the name of a command in a packet.
 ///
 /// The original replaces the `#` with a zero byte and leaves everything after it in the buffer.
-/// Some of its commands read on from there, so this keeps the rest as well.
+/// Some of its commands read on from there, so this goes up to the end of the buffer.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Request<'a> {
-    bytes: &'a [u8],
-    /// Where the packet ends.
-    len: usize,
-}
+pub(crate) struct Request<'a>(&'a [u8]);
 
 /// How to read a number.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,20 +35,17 @@ fn hex_digit(byte: u8) -> Option<u8> {
 }
 
 impl<'a> Request<'a> {
-    pub fn new(bytes: &'a [u8], len: usize) -> Self {
-        Self { bytes, len }
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self(bytes)
     }
 
     /// The byte at `index`, or zero after the end of the buffer.
     pub fn at(self, index: usize) -> u8 {
-        self.bytes.get(index).copied().unwrap_or(0)
+        self.0.get(index).copied().unwrap_or(0)
     }
 
     pub fn skip(self, count: usize) -> Self {
-        Self {
-            bytes: self.bytes.get(count..).unwrap_or_default(),
-            len: self.len.saturating_sub(count),
-        }
+        Self(self.0.get(count..).unwrap_or_default())
     }
 
     pub fn is_empty(self) -> bool {
@@ -58,24 +54,26 @@ impl<'a> Request<'a> {
 
     /// How many bytes there are up to the end of the buffer.
     pub fn capacity(self) -> usize {
-        self.bytes.len()
+        self.0.len()
     }
 
     /// Everything up to the first zero.
+    #[inline(never)]
     pub fn text(self) -> &'a [u8] {
-        let len = self.bytes.iter().position(|&byte| byte == 0);
-        &self.bytes[..len.unwrap_or(self.bytes.len())]
+        until_zero(self.0)
     }
 
-    /// Everything up to the end of the packet, which can include zeros.
-    pub fn data(self) -> &'a [u8] {
-        &self.bytes[..self.len.min(self.bytes.len())]
+    /// Everything up to the end of the packet, which can include zeros. The buffer has `behind`
+    /// more bytes after that.
+    pub fn data(self, behind: usize) -> &'a [u8] {
+        &self.0[..self.0.len().saturating_sub(behind)]
     }
 
-    /// Splits the text at the first byte that `is_separator` accepts, which neither part has.
-    pub fn split(self, is_separator: impl Fn(u8) -> bool) -> (&'a [u8], Option<Self>) {
+    /// Splits the text at the first of `separators`, which neither part has.
+    #[inline(never)]
+    pub fn split(self, separators: &[u8]) -> (&'a [u8], Option<Self>) {
         let text = self.text();
-        match text.iter().position(|&byte| is_separator(byte)) {
+        match text.iter().position(|byte| separators.contains(byte)) {
             Some(end) => (&text[..end], Some(self.skip(end + 1))),
             None => (text, None),
         }
@@ -84,22 +82,20 @@ impl<'a> Request<'a> {
     /// Reads a number of at most `max`. Returns it with its length, which is zero if there is no
     /// digit.
     #[doc(alias("xstrtoul", "xstrtoull"))]
+    #[inline(never)]
     pub fn number(self, base: Base, max: u64) -> Option<(u64, usize)> {
         let mut end = 0;
         while is_space(self.at(end)) {
             end += 1;
         }
         let sign = self.at(end);
-        if matches!(sign, b'-' | b'+') {
-            if base == Base::Hex {
-                return None;
-            }
-            end += 1;
+        let has_sign = matches!(sign, b'-' | b'+');
+        end += usize::from(has_sign);
+        let has_prefix = self.at(end) == b'0' && matches!(self.at(end + 1), b'x' | b'X');
+        if base == Base::Hex && (has_sign || has_prefix) {
+            return None;
         }
-        let radix = if self.at(end) == b'0' && matches!(self.at(end + 1), b'x' | b'X') {
-            if base == Base::Hex {
-                return None;
-            }
+        let radix = if has_prefix {
             end += 2;
             16
         } else if base != Base::Any {
@@ -111,59 +107,59 @@ impl<'a> Request<'a> {
         };
 
         let first = end;
-        let mut value = Some(0u64);
+        let mut value = 0u64;
         while let Some(digit) = char::from(self.at(end)).to_digit(radix) {
             value = value
-                .and_then(|value| value.checked_mul(radix.into()))
-                .and_then(|value| value.checked_add(digit.into()))
-                .filter(|&value| value <= max);
+                .checked_mul(radix.into())?
+                .checked_add(digit.into())
+                .filter(|&value| value <= max)?;
             end += 1;
         }
-        let value = value?;
-        let value = if sign == b'-' {
-            value.wrapping_neg() & max
-        } else {
-            value
-        };
+        if sign == b'-' {
+            value = value.wrapping_neg() & max;
+        }
         Some((value, if end == first { 0 } else { end }))
     }
 
-    /// Reads as many numbers as there are elements, with `separator` between them. The last one
-    /// ends at `last` or at the end of the text, where the returned rest starts.
-    #[doc(alias("GDB_ParseIntegerList", "GDB_ParseIntegerList64"))]
-    pub fn list<const N: usize>(
-        self,
-        separator: u8,
-        last: u8,
-        base: Base,
-        max: u64,
-    ) -> Option<([u64; N], Self)> {
-        let mut rest = self;
+    /// Reads a number that ends at `last` or at the end of the text, where the returned rest
+    /// starts.
+    #[inline(never)]
+    pub fn last_number(self, last: u8, base: Base, max: u64) -> Option<(u64, Self)> {
+        let (value, len) = self.number(base, max)?;
+        let rest = self.skip(len);
+        (len != 0 && (rest.at(0) == last || rest.is_empty())).then_some((value, rest))
+    }
+
+    /// Reads hexadecimal numbers. `ends` has the character after each of them, but the last one can
+    /// also end with the text. The returned rest starts there.
+    #[doc(alias(
+        "GDB_ParseIntegerList",
+        "GDB_ParseIntegerList64",
+        "GDB_ParseHexIntegerList"
+    ))]
+    #[inline(always)]
+    pub fn hex<const N: usize>(self, ends: &[u8; N]) -> Result<([u32; N], Self), Errno> {
         let mut values = [0; N];
-        for (index, value) in values.iter_mut().enumerate() {
-            let (number, len) = rest.number(base, max)?;
-            if len == 0 {
-                return None;
-            }
-            *value = number;
-            rest = rest.skip(len);
-            if index + 1 != N {
-                if rest.at(0) != separator {
+        let rest = self.read_numbers(ends, &mut values);
+        Ok((values, rest.ok_or(Errno::Malformed)?))
+    }
+
+    /// The same for all counts, because each of them would otherwise have its own copy.
+    #[inline(never)]
+    fn read_numbers(self, ends: &[u8], values: &mut [u32]) -> Option<Self> {
+        let mut rest = self;
+        for (index, (value, &end)) in values.iter_mut().zip(ends).enumerate() {
+            if index != 0 {
+                if rest.is_empty() {
                     return None;
                 }
                 rest = rest.skip(1);
-            } else if rest.at(0) != last && !rest.is_empty() {
-                return None;
             }
+            let number;
+            (number, rest) = rest.last_number(end, Base::Hex, u32::MAX.into())?;
+            *value = number as u32;
         }
-        Some((values, rest))
-    }
-
-    /// Reads hexadecimal numbers with commas between them.
-    #[doc(alias = "GDB_ParseHexIntegerList")]
-    pub fn hex<const N: usize>(self, last: u8) -> Option<([u32; N], Self)> {
-        let (values, rest) = self.list(b',', last, Base::Hex, u32::MAX.into())?;
-        Some((values.map(|value: u64| value as u32), rest))
+        Some(rest)
     }
 
     /// Decodes hexadecimal bytes until `out` is full or something else comes. Returns how many
@@ -171,6 +167,7 @@ impl<'a> Request<'a> {
     ///
     /// Like in the original, a wrong first digit of a byte counts as zero.
     #[doc(alias = "GDB_DecodeHex")]
+    #[inline(never)]
     pub fn decode_hex(self, out: &mut [u8]) -> usize {
         for (index, byte) in out.iter_mut().enumerate() {
             let (high, low) = (self.at(2 * index), self.at(2 * index + 1));
@@ -186,6 +183,7 @@ impl<'a> Request<'a> {
 /// Decodes binary data, where `}` changes the byte after it. Returns the size of the result, which
 /// always fits into as many bytes as `data` has.
 #[doc(alias = "GDB_UnescapeBinaryData")]
+#[inline(never)]
 pub(crate) fn unescape(data: Request<'_>, len: usize, out: &mut [u8]) -> usize {
     let (mut read, mut written) = (0, 0);
     while read < len {
@@ -206,7 +204,7 @@ mod tests {
     use super::*;
 
     fn request(text: &[u8]) -> Request<'_> {
-        Request::new(text, text.len())
+        Request::new(text)
     }
 
     #[test]
@@ -228,12 +226,12 @@ mod tests {
 
     #[test]
     fn lists() {
-        let (values, rest) = request(b"1,2:3").hex::<2>(b':').unwrap();
+        let (values, rest) = request(b"1,2:3").hex(b",:").unwrap();
         assert_eq!((values, rest.text()), ([1, 2], &b":3"[..]));
-        assert!(request(b"1,2").hex::<2>(b':').is_some());
-        assert!(request(b"1:2").hex::<2>(b':').is_none());
-        assert!(request(b"1,2,").hex::<2>(b':').is_none());
-        assert!(request(b",2").hex::<2>(b':').is_none());
+        assert!(request(b"1,2").hex(b",:").is_ok());
+        assert!(request(b"1:2").hex(b",:").is_err());
+        assert!(request(b"1,2,").hex(b",:").is_err());
+        assert!(request(b",2").hex(b",:").is_err());
     }
 
     #[test]

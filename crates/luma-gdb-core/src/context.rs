@@ -10,6 +10,7 @@ use ctru_sys::svc::{DebugEvent, DebugEventInfo, DebugFlags};
 use ctru_sys::{RawHandle, Result, ResultCode};
 
 use crate::breakpoints::Breakpoints;
+use crate::events::Then;
 use crate::files::Files;
 use crate::hio::HioRequest;
 use crate::packet::Packet;
@@ -101,56 +102,56 @@ impl LastEvent {
     }
 }
 
+/// The order of the fields keeps the small ones close to the start, where a single instruction
+/// reaches them.
 #[doc(alias = "GDBContext")]
+#[repr(C)]
 pub(crate) struct Context<P: Platform> {
-    pub socket: Option<P::Socket>,
-    pub client: Ipv4Addr,
-    /// Zero without a port.
-    pub port: u16,
     pub flags: Flags,
     pub state: State,
-
-    /// An acknowledgment was read, but nothing after it.
-    pub is_acknowledged: bool,
-    /// [`Flags::NO_ACK`] follows with the next packet.
-    #[doc(alias = "noAckSent")]
-    pub is_no_ack_requested: bool,
-    pub packet: Packet,
-
-    pub process: u32,
-    pub debug: Option<P::Handle>,
     pub watch: Watch,
     /// The client let the process run, and the monitor does not know that yet. As in the original,
     /// this also happens without a process and then counts for the next one.
     #[doc(alias = "continuedEvent")]
     pub is_continued: bool,
+    /// An acknowledgment was read, but nothing after it.
+    pub is_acknowledged: bool,
+    /// [`Flags::NO_ACK`] follows with the next packet.
+    #[doc(alias = "noAckSent")]
+    pub is_no_ack_requested: bool,
+    #[doc(alias = "multiprocessExtEnabled")]
+    pub has_process_ids: bool,
+    pub reports_threads: bool,
+    #[doc(alias = "enableExternalMemoryAccess")]
+    pub has_system_memory: bool,
+    /// Zero without a port.
+    pub port: u16,
+    pub client: Ipv4Addr,
+    pub socket: Option<P::Socket>,
+
+    pub process: u32,
+    pub debug: Option<P::Handle>,
     /// How to start the process again.
     pub launch: Option<Launch>,
     pub end: Option<ProcessEnd>,
     #[doc(alias = "latestDebugEvent")]
     pub last_event: LastEvent,
 
-    pub threads: Threads,
     /// These are zero without a thread.
     pub current_thread: u32,
     pub selected_thread: u32,
     pub thread_to_continue: u32,
-
-    #[doc(alias = "multiprocessExtEnabled")]
-    pub has_process_ids: bool,
-    pub reports_threads: bool,
-    #[doc(alias = "enableExternalMemoryAccess")]
-    pub has_system_memory: bool,
-
-    pub breakpoints: Breakpoints,
-    pub hio: Option<HioRequest>,
-    pub files: Files<P::File>,
-
-    pub thread_list: Text<0x800>,
     #[doc(alias = "threadListDataPos")]
     pub thread_list_position: usize,
-    pub memory_list: Text<0x800>,
-    pub process_list: Text<0x1800>,
+
+    pub hio: Option<HioRequest>,
+    pub files: Files<P::File>,
+    pub packet: Packet,
+    pub breakpoints: Breakpoints,
+    pub threads: Threads,
+    pub thread_list: Text<[u8; 0x800]>,
+    pub memory_list: Text<[u8; 0x800]>,
+    pub process_list: Text<[u8; 0x1800]>,
 }
 
 /// What the kernel returns for a handle that does not exist.
@@ -229,6 +230,11 @@ pub(crate) struct Session<'a, P: Platform> {
     pub server: &'a Server<P>,
     pub platform: &'a P,
     pub context: &'a mut Context<P>,
+    /// How many bytes come after the packet in its buffer.
+    pub behind: usize,
+    /// If a command sets this, the debugger lets go of the process, but the client stays. The
+    /// context has to be unlocked for a moment before that.
+    pub then: Option<Then>,
 }
 
 impl<P: Platform> Deref for Session<'_, P> {
@@ -254,10 +260,13 @@ impl<P: Platform> Session<'_, P> {
         self.context.debug.as_ref().map_or(RawHandle(0), P::raw)
     }
 
-    fn next_event(&mut self) -> Result<DebugEventInfo> {
-        let event = self.platform.next_event(self.debug()?)?;
+    pub fn next_event(&self) -> Result<DebugEventInfo> {
+        self.platform.next_event(self.debug()?)
+    }
+
+    fn keep_event(&mut self, mut event: DebugEventInfo) {
+        self.prepare_event(&mut event);
         self.last_event = LastEvent::Some(event);
-        Ok(event)
     }
 
     /// Lets the process run after an event.
@@ -275,23 +284,25 @@ impl<P: Platform> Session<'_, P> {
         self.end = None;
 
         if is_at_start {
-            // The process itself, and the stop because of the debugger.
-            for _ in 0..2 {
+            // The process itself, the stop because of the debugger, and later the main thread.
+            for is_thread in [false, false, true] {
+                if is_thread {
+                    self.server.wait_for(self.platform, self.debug_id())?;
+                }
                 let event = self.next_event()?;
-                self.last_event = LastEvent::Some(self.prepare_event(event));
-                self.continue_event()?;
+                self.keep_event(event);
+                if !is_thread {
+                    self.continue_event()?;
+                }
             }
-            // The main thread.
-            self.server.wait_for(self.platform, self.debug_id())?;
-            let event = self.next_event()?;
-            self.last_event = LastEvent::Some(self.prepare_event(event));
         } else {
             // The process and all of its threads come before the stop because of the debugger.
             while let Ok(event) = self.next_event() {
                 if matches!(event.event, DebugEvent::Exception(_)) {
+                    self.last_event = LastEvent::Some(event);
                     break;
                 }
-                self.last_event = LastEvent::Some(self.prepare_event(event));
+                self.keep_event(event);
                 let _ = self.continue_event();
             }
         }

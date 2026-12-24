@@ -2,7 +2,7 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! What happens to a process, and commands that start, stop and end it.
 
-use core::fmt::{self, Write};
+use core::fmt;
 
 use ctru_sys::ResultCode;
 use ctru_sys::svc::{
@@ -15,7 +15,7 @@ use crate::Errno;
 use crate::context::{Flags, LastEvent, Launch, ProcessEnd, Session, State};
 use crate::packet::Reply;
 use crate::platform::Platform;
-use crate::registers::{CPSR, IS_THUMB, PC, numbered};
+use crate::registers::{CPSR, IS_THUMB, PC, push_numbered};
 use crate::request::{Base, Request};
 use crate::threads::{ALL_PROCESSES, from_client, to_client};
 use crate::watchpoints::Access;
@@ -36,19 +36,11 @@ const SIGSEGV: u8 = 11;
 const SIGSYS: u8 = 12;
 const SIGTERM: u8 = 15;
 
-/// What follows from a command.
-pub(crate) enum Step {
-    /// Nothing, it has been answered if it needs that.
-    Done(Reply),
-    /// The debugger lets go of the process, but the client stays. The context has to be unlocked
-    /// for a moment before that.
-    Detach(Then),
-}
-
 /// What to do once a process is detached.
 pub(crate) enum Then {
     Done(Reply),
-    Answer(Result<(), Errno>),
+    /// Answers with `OK`.
+    Confirm,
     Attach(u32),
     Run(Launch),
     Restart(Launch),
@@ -70,7 +62,8 @@ pub(crate) enum Outcome {
 impl<P: Platform> Session<'_, P> {
     /// Updates the context and corrects what the kernel tells.
     #[doc(alias = "GDB_PreprocessDebugEvent")]
-    pub fn prepare_event(&mut self, mut info: DebugEventInfo) -> DebugEventInfo {
+    #[inline(never)]
+    pub fn prepare_event(&mut self, info: &mut DebugEventInfo) {
         match info.event {
             DebugEvent::AttachProcess(event) => self.process = event.process_id,
             DebugEvent::AttachThread(event) => {
@@ -105,7 +98,6 @@ impl<P: Platform> Session<'_, P> {
             }) => self.correct_address(info.thread_id),
             _ => {}
         }
-        info
     }
 
     /// The kernel reports the wrong address for undefined Thumb instructions.
@@ -125,13 +117,10 @@ impl<P: Platform> Session<'_, P> {
         if self.state == State::Detaching {
             return Outcome::Nothing;
         }
-        let info = self
-            .debug()
-            .and_then(|debug| self.platform.next_event(debug));
-        let Ok(info) = info else {
+        let Ok(mut info) = self.next_event() else {
             return Outcome::Nothing;
         };
-        let info = self.prepare_event(info);
+        self.prepare_event(&mut info);
         let is_blocking = info.flags & IS_BLOCKING != 0;
 
         if !is_blocking || self.is_passing(&info.event) {
@@ -173,25 +162,28 @@ impl<P: Platform> Session<'_, P> {
 
     /// Tells the client why the process stopped, if it wants to know.
     #[doc(alias = "GDB_SendStopReply")]
+    #[inline(never)]
     fn stop_reply(&mut self, info: &DebugEventInfo) -> Reply {
-        match info.event {
+        match &info.event {
             DebugEvent::AttachThread(event) => {
-                if self.flags.contains(Flags::ATTACHED_AT_START) && self.threads.created == 1 {
-                    self.current_thread = info.thread_id;
+                let is_first =
+                    self.flags.contains(Flags::ATTACHED_AT_START) && self.threads.created == 1;
+                if !is_first && (event.creator_thread_id == 0 || !self.reports_threads) {
+                    return Ok(());
+                }
+                self.current_thread = info.thread_id;
+                if is_first {
                     self.reply_thread(SIGINT, format_args!(""))
-                } else if event.creator_thread_id == 0 || !self.reports_threads {
-                    Ok(0)
                 } else {
-                    self.current_thread = info.thread_id;
                     // The original leaves out the semicolon that belongs to the end.
-                    self.reply(format_args!("T05create:"))
+                    self.reply_text("T05create:")
                 }
             }
             DebugEvent::ExitThread(event) if self.reports_threads => {
                 let signal = match event.reason {
                     ExitThreadReason::EXIT => 0,
                     ExitThreadReason::TERMINATE => SIGTERM,
-                    _ => return Ok(0),
+                    _ => return Ok(()),
                 };
                 self.reply(format_args!("w{signal:02x};{:x}", info.thread_id))
             }
@@ -199,23 +191,25 @@ impl<P: Platform> Session<'_, P> {
                 ExitProcessReason::EXIT => ProcessEnd::Exited,
                 _ => ProcessEnd::Terminated,
             }),
-            DebugEvent::Exception(event) => self.reply_exception(info.thread_id, &event),
-            DebugEvent::SyscallIn(event) => {
+            DebugEvent::Exception(event) => self.reply_exception(info.thread_id, event),
+            DebugEvent::SyscallIn(event) | DebugEvent::SyscallOut(event) => {
                 self.current_thread = info.thread_id;
-                let reason = format_args!("syscall_entry:{:02x};", event.syscall);
+                let kind = if matches!(info.event, DebugEvent::SyscallIn(_)) {
+                    "entry"
+                } else {
+                    "return"
+                };
+                let reason = format_args!("syscall_{kind}:{:02x};", event.syscall);
                 self.reply_thread(SIGTRAP, reason)
             }
-            DebugEvent::SyscallOut(event) => {
-                self.current_thread = info.thread_id;
-                let reason = format_args!("syscall_return:{:02x};", event.syscall);
-                self.reply_thread(SIGTRAP, reason)
-            }
-            DebugEvent::OutputString(_) if self.hio.is_some() => self.send_hio(),
             DebugEvent::OutputString(event) => {
+                if self.hio.is_some() {
+                    return self.send_hio();
+                }
                 self.print_memory(event.string_address, event.string_size);
-                Ok(0)
+                Ok(())
             }
-            _ => Ok(0),
+            _ => Ok(()),
         }
     }
 
@@ -228,9 +222,7 @@ impl<P: Platform> Session<'_, P> {
             | ExceptionEventType::UNALIGNED_DATA_ACCESS => SIGSEGV,
             ExceptionEventType::USER_BREAK => SIGINT,
             ExceptionEventType::ATTACH_BREAK => {
-                if self.current_thread == 0 {
-                    self.current_thread = self.best_thread(self.threads.ids()).unwrap_or(0);
-                }
+                self.choose_any_thread();
                 return self.reply_known_thread(0);
             }
             ExceptionEventType::STOP_POINT => return self.reply_stop_point(thread, event),
@@ -238,7 +230,7 @@ impl<P: Platform> Session<'_, P> {
                 self.choose_thread(event);
                 return self.reply_known_thread(SIGINT);
             }
-            _ => return Ok(0),
+            _ => return Ok(()),
         };
         self.current_thread = thread;
         self.reply_thread(signal, format_args!(""))
@@ -246,14 +238,13 @@ impl<P: Platform> Session<'_, P> {
 
     /// Finds the thread to show after the debugger stopped the process.
     fn choose_thread(&mut self, event: &ExceptionEvent) {
-        let ExceptionDetails::DebuggerBreak(event) = event.details else {
+        let ExceptionDetails::DebuggerBreak(event) = &event.details else {
             return;
         };
-        let running = event.thread_ids.into_iter().filter(|&thread| thread > 0);
-        let thread = self
-            .best_thread(running.map(|thread| thread as u32))
-            .or_else(|| self.best_thread(self.threads.ids()))
-            .unwrap_or(0);
+        let mut thread = self.best_thread(&event.thread_ids.map(|thread| thread as u32));
+        if thread == 0 {
+            thread = self.best_thread(self.threads.ids());
+        }
         // If all threads sleep, the client keeps the one that it had.
         if self.current_thread == 0 || self.is_running(thread) {
             self.current_thread = thread;
@@ -262,8 +253,8 @@ impl<P: Platform> Session<'_, P> {
 
     fn reply_stop_point(&mut self, thread: u32, event: &ExceptionEvent) -> Reply {
         self.current_thread = thread;
-        let ExceptionDetails::StopPoint(event) = event.details else {
-            return Ok(0);
+        let ExceptionDetails::StopPoint(event) = &event.details else {
+            return Ok(());
         };
         match event.kind {
             StopPointType::SVC_FF | StopPointType::BREAKPOINT => {
@@ -276,24 +267,23 @@ impl<P: Platform> Session<'_, P> {
                     .watchpoints
                     .lock()
                     .access(self.debug_id(), address);
+                if access == Access::None {
+                    let _ = self.print(b"Warning: unknown watchpoint encountered!\n");
+                }
                 let kind = match access {
-                    Access::None => {
-                        let _ = self.print("Warning: unknown watchpoint encountered!\n");
-                        ""
-                    }
                     Access::Read => "r",
-                    Access::Write => "",
                     Access::Any => "a",
+                    Access::None | Access::Write => "",
                 };
                 self.reply_thread(SIGTRAP, format_args!("{kind}watch:{address:08x};"))
             }
-            _ => Ok(0),
+            _ => Ok(()),
         }
     }
 
     fn reply_known_thread(&mut self, signal: u8) -> Reply {
         if self.current_thread == 0 {
-            self.reply(format_args!("S{signal:02x}"))
+            self.reply_hex(b"S", &[signal])
         } else {
             self.reply_thread(signal, format_args!(""))
         }
@@ -301,38 +291,35 @@ impl<P: Platform> Session<'_, P> {
 
     /// Reports the current thread with its registers.
     #[doc(alias = "GDB_ParseCommonThreadInfo")]
+    #[inline(never)]
     fn reply_thread(&mut self, signal: u8, reason: fmt::Arguments<'_>) -> Reply {
         let thread = self.current_thread;
         let id = self.thread_id(thread);
         let registers = self.registers(thread, ThreadContextFlags::ALL);
         let core = self.thread_parameter(thread, DebugThreadParameter::CreatorProcessor);
-        self.reply_with(|packet| {
-            write!(packet, "T{signal:02x}thread:{id};")?;
-            if let Ok(registers) = &registers {
-                if let Some(core) = core {
-                    write!(packet, "core:{core:x};")?;
-                }
-                for (number, bytes, len) in numbered(registers) {
-                    write!(packet, "{number:x}:")?;
-                    packet.push_hex(&bytes[..len])?;
-                    packet.push(b";")?;
-                }
+        let packet = self.packet.start();
+        packet.format(format_args!("T{signal:02x}thread:{id};"));
+        if let Ok(registers) = &registers {
+            if let Some(core) = core {
+                packet.format(format_args!("core:{core:x};"));
             }
-            packet.write_fmt(reason)
-        })
+            push_numbered(packet, registers);
+        }
+        packet.format(reason);
+        self.send_packet()
     }
 
     fn reply_end(&mut self, end: ProcessEnd) -> Reply {
-        let status = match end {
-            ProcessEnd::Exited => "W00",
-            ProcessEnd::Terminated => "X0f",
-        };
-        if self.has_process_ids && self.state == State::Attached {
-            let process = to_client(self.process);
-            self.reply(format_args!("{status};process:{process:x}"))
-        } else {
-            self.reply(format_args!("{status}"))
+        let packet = self.context.packet.start();
+        packet.push(match end {
+            ProcessEnd::Exited => b"W00",
+            ProcessEnd::Terminated => b"X0f",
+        });
+        if self.context.has_process_ids && self.context.state == State::Attached {
+            let process = to_client(self.context.process);
+            packet.format(format_args!(";process:{process:x}"));
         }
+        self.send_packet()
     }
 
     /// `?` asks why the process stopped.
@@ -342,7 +329,7 @@ impl<P: Platform> Session<'_, P> {
             (Some(end), _, _) => self.reply_end(end),
             (None, false, _) => self.reply_end(ProcessEnd::Exited),
             (None, true, Some(event)) => self.stop_reply(&event),
-            (None, true, None) => Ok(0),
+            (None, true, None) => Ok(()),
         }
     }
 
@@ -352,7 +339,7 @@ impl<P: Platform> Session<'_, P> {
         if self.flags.contains(Flags::CONTINUING) {
             self.flags -= Flags::CONTINUING;
         } else {
-            let _ = self.reply(format_args!("S{SIGINT:02x}"));
+            let _ = self.reply_hex(b"S", &[SIGINT]);
         }
     }
 
@@ -365,25 +352,22 @@ impl<P: Platform> Session<'_, P> {
         self.flags |= Flags::CONTINUING;
     }
 
-    /// `c` and `C` continue. The kernel can only do that for all threads, so for any other one than
-    /// the current thread this only looks as if.
+    /// Whether the client wants another thread than the current one to continue. The kernel can only
+    /// do that for all threads, so then this only looks as if.
+    fn keeps_waiting(&self) -> bool {
+        self.thread_to_continue != 0 && self.thread_to_continue != self.current_thread
+    }
+
+    /// `c` continues.
     #[doc(alias = "GDB_HandleContinue")]
     pub fn handle_continue(&mut self, request: Request<'_>) -> Reply {
+        if self.keeps_waiting() {
+            return Ok(());
+        }
         let thread = self.current_thread;
-        if self.thread_to_continue != 0 && self.thread_to_continue != thread {
-            return Ok(0);
-        }
-        let has_signal = request.at(0) == b'C';
-        let request = request.skip(1);
-        // The original does not accept an address after a signal.
-        if has_signal && (request.at(0) == 0 || request.at(1) == 0 || request.at(2) == b';') {
-            return self.reply_error(Errno::Malformed);
-        }
-        if !has_signal && !request.is_empty() && thread != 0 {
-            // It also skips the first digits of an address without a signal.
-            let Some(([address], _)) = request.skip(3).hex(0) else {
-                return self.reply_error(Errno::Malformed);
-            };
+        if !request.is_empty() && thread != 0 {
+            // The original skips the first digits of the address.
+            let ([address], _) = request.skip(3).hex(b"\0")?;
             let flags = ThreadContextFlags::CPU_SPRS;
             if let Ok(mut registers) = self.registers(thread, flags) {
                 registers[PC] = address;
@@ -391,7 +375,21 @@ impl<P: Platform> Session<'_, P> {
             }
         }
         self.continue_process();
-        Ok(0)
+        Ok(())
+    }
+
+    /// `C` continues with a signal, which means nothing here.
+    #[doc(alias = "GDB_HandleContinue")]
+    pub fn handle_signal(&mut self, request: Request<'_>) -> Reply {
+        if self.keeps_waiting() {
+            return Ok(());
+        }
+        // The original does not accept an address after the signal.
+        if request.at(0) == 0 || request.at(1) == 0 || request.at(2) == b';' {
+            return Err(Errno::Malformed);
+        }
+        self.continue_process();
+        Ok(())
     }
 
     /// `vCont` continues some threads. Without the current one, nothing happens.
@@ -402,7 +400,7 @@ impl<P: Platform> Session<'_, P> {
             let len = match request.at(0) {
                 b'c' => 1,
                 b'C' => 3,
-                _ => return self.reply_error(Errno::NotPermitted),
+                _ => return Err(Errno::NotPermitted),
             };
             request = request.skip(len);
             if request.at(0) != b':' {
@@ -410,11 +408,9 @@ impl<P: Platform> Session<'_, P> {
                 break;
             }
             request = request.skip(1);
-            let Some((process, thread, rest)) = self.parse_thread(request, b';') else {
-                return self.reply_error(Errno::Malformed);
-            };
+            let (process, thread, rest) = self.parse_thread(request, b';')?;
             if process != ALL_PROCESSES && process != self.process {
-                return self.reply_error(Errno::NotPermitted);
+                return Err(Errno::NotPermitted);
             }
             if thread == 0 || thread == self.current_thread {
                 is_continued = true;
@@ -428,12 +424,12 @@ impl<P: Platform> Session<'_, P> {
         if is_continued {
             self.continue_process();
         }
-        Ok(0)
+        Ok(())
     }
 
     /// Checks that a packet means the debugged process.
     fn check_process(&self, request: Request<'_>) -> Result<(), Errno> {
-        let ([process], _) = request.hex(0).ok_or(Errno::Malformed)?;
+        let ([process], _) = request.hex(b"\0")?;
         if from_client(process) != self.process {
             return Err(Errno::NotPermitted);
         }
@@ -441,131 +437,127 @@ impl<P: Platform> Session<'_, P> {
     }
 
     /// Lets go of the process now if the client stays, or when the connection is closed.
-    fn start_detaching(&mut self, reply: Option<Reply>) -> Step {
+    fn start_detaching(&mut self, then: Then) -> Reply {
         self.state = State::Detaching;
         if self.flags.contains(Flags::EXTENDED_REMOTE) {
-            Step::Detach(reply.map_or(Then::Answer(Ok(())), Then::Done))
-        } else {
-            Step::Done(reply.unwrap_or_else(|| self.reply_ok()))
-        }
-    }
-
-    /// `D` lets the process run without a debugger.
-    #[doc(alias = "GDB_HandleDetach")]
-    pub fn handle_detach(&mut self, request: Request<'_>) -> Step {
-        if self.has_process_ids {
-            let result = if request.at(0) == b';' {
-                self.check_process(request.skip(1))
-            } else {
-                Err(Errno::Malformed)
-            };
-            if let Err(error) = result {
-                return Step::Done(self.reply_error(error));
-            }
-        }
-        self.start_detaching(None)
-    }
-
-    /// `k` ends the process.
-    #[doc(alias = "GDB_HandleKill")]
-    pub fn handle_kill(&mut self) -> Step {
-        self.flags |= Flags::TERMINATE;
-        self.start_detaching(Some(Ok(0)))
-    }
-
-    /// `vKill` does the same, with an answer.
-    #[doc(alias = "GDB_HandleVerboseKill")]
-    pub fn handle_kill_process(&mut self, request: Request<'_>) -> Step {
-        if self.has_process_ids
-            && let Err(error) = self.check_process(request)
-        {
-            return Step::Done(self.reply_error(error));
-        }
-        let reply = self.reply_ok();
-        self.flags |= Flags::TERMINATE;
-        self.start_detaching(Some(reply))
-    }
-
-    /// Starts to debug something. The original forgets the process that the client already has, which
-    /// then stands still for good, and writes the instructions below its breakpoints into the next
-    /// one. So let go of it before.
-    fn replace_process(&mut self, then: Then) -> Step {
-        if self.debug.is_some() {
-            Step::Detach(then)
+            self.then = Some(then);
+            Ok(())
         } else {
             self.finish_detaching(then)
         }
     }
 
-    fn report_start(&mut self, result: ctru_sys::Result) -> Step {
-        match (result, self.last_event.get()) {
-            (Ok(()), Some(event)) => Step::Done(self.stop_reply(&event)),
-            (Ok(()), None) => Step::Done(Ok(0)),
-            (Err(_), _) => Step::Detach(Then::Answer(Err(Errno::NotPermitted))),
+    /// `D` lets the process run without a debugger.
+    #[doc(alias = "GDB_HandleDetach")]
+    pub fn handle_detach(&mut self, request: Request<'_>) -> Reply {
+        if self.has_process_ids {
+            if request.at(0) != b';' {
+                return Err(Errno::Malformed);
+            }
+            self.check_process(request.skip(1))?;
         }
+        self.start_detaching(Then::Confirm)
+    }
+
+    /// `k` ends the process.
+    #[doc(alias = "GDB_HandleKill")]
+    pub fn handle_kill(&mut self) -> Reply {
+        self.flags |= Flags::TERMINATE;
+        self.start_detaching(Then::Done(Ok(())))
+    }
+
+    /// `vKill` does the same, with an answer.
+    #[doc(alias = "GDB_HandleVerboseKill")]
+    pub fn handle_kill_process(&mut self, request: Request<'_>) -> Reply {
+        if self.has_process_ids {
+            self.check_process(request)?;
+        }
+        let reply = self.reply_ok();
+        self.flags |= Flags::TERMINATE;
+        self.start_detaching(Then::Done(reply))
+    }
+
+    /// Starts to debug something. The original forgets the process that the client already has, which
+    /// then stands still for good, and writes the instructions below its breakpoints into the next
+    /// one. So let go of it before.
+    fn replace_process(&mut self, then: Then) -> Reply {
+        if self.debug.is_some() {
+            self.then = Some(then);
+            Ok(())
+        } else {
+            self.finish_detaching(then)
+        }
+    }
+
+    fn report_start(&mut self, result: ctru_sys::Result) -> Reply {
+        if result.is_err() {
+            self.then = Some(Then::Done(Err(Errno::NotPermitted)));
+            return Ok(());
+        }
+        match self.last_event.get() {
+            Some(event) => self.stop_reply(&event),
+            None => Ok(()),
+        }
+    }
+
+    /// Some commands only work for clients that stay connected without a process.
+    fn check_extended_mode(&self) -> Result<(), Errno> {
+        let is_extended = self.flags.contains(Flags::EXTENDED_REMOTE);
+        is_extended.then_some(()).ok_or(Errno::NotPermitted)
     }
 
     /// `vAttach` starts to debug a process.
     #[doc(alias = "GDB_HandleVerboseAttach")]
-    pub fn handle_attach(&mut self, request: Request<'_>) -> Step {
-        if !self.flags.contains(Flags::EXTENDED_REMOTE) {
-            return Step::Done(self.reply_error(Errno::NotPermitted));
-        }
-        let Some(([process], _)) = request.hex(0) else {
-            return Step::Done(self.reply_error(Errno::Malformed));
-        };
+    pub fn handle_attach(&mut self, request: Request<'_>) -> Reply {
+        self.check_extended_mode()?;
+        let ([process], _) = request.hex(b"\0")?;
         self.replace_process(Then::Attach(from_client(process)))
     }
 
     /// `vRun` starts a program.
     #[doc(alias = "GDB_HandleVerboseRun")]
-    pub fn handle_run(&mut self, request: Request<'_>) -> Step {
-        if !self.flags.contains(Flags::EXTENDED_REMOTE) {
-            return Step::Done(self.reply_error(Errno::NotPermitted));
-        }
-        match parse_launch(request) {
-            Ok(launch) => self.replace_process(Then::Run(launch)),
-            Err(error) => Step::Done(self.reply_error(error)),
-        }
+    pub fn handle_run(&mut self, request: Request<'_>) -> Reply {
+        self.check_extended_mode()?;
+        let launch = parse_launch(request)?;
+        self.replace_process(Then::Run(launch))
     }
 
     /// `R` starts the program again.
     #[doc(alias = "GDB_HandleRestart")]
-    pub fn handle_restart(&mut self) -> Step {
+    pub fn handle_restart(&mut self) -> Reply {
         let needed = Flags::EXTENDED_REMOTE | Flags::CREATED;
         let launch = self.launch.filter(|_| self.flags.contains(needed));
-        let Some(launch) = launch else {
-            return Step::Done(self.reply_error(Errno::NotPermitted));
-        };
+        let launch = launch.ok_or(Errno::NotPermitted)?;
         self.flags |= Flags::TERMINATE;
-        Step::Detach(Then::Restart(launch))
+        self.then = Some(Then::Restart(launch));
+        Ok(())
     }
 
     /// Goes on after the process was detached.
-    pub fn finish_detaching(&mut self, then: Then) -> Step {
-        Step::Done(match then {
+    #[inline(never)]
+    pub fn finish_detaching(&mut self, then: Then) -> Reply {
+        match then {
             Then::Done(reply) => reply,
-            Then::Answer(result) => self.reply_result(result),
+            Then::Confirm => self.reply_ok(),
             Then::Attach(process) => {
                 self.process = process;
                 let result = self.attach();
-                return self.report_start(result);
+                self.report_start(result)
             }
             Then::Run(launch) => {
                 let result = self.launch(launch);
                 if result.is_err() && self.debug.is_none() {
-                    self.reply_error(Errno::NotPermitted)
-                } else {
-                    return self.report_start(result);
+                    return Err(Errno::NotPermitted);
                 }
+                self.report_start(result)
             }
             Then::Restart(launch) => {
                 if self.launch(launch).is_err() && self.debug.is_some() {
-                    return Step::Detach(Then::Done(Ok(0)));
+                    self.then = Some(Then::Done(Ok(())));
                 }
-                Ok(0)
+                Ok(())
             }
-        })
+        }
     }
 }
 
@@ -583,7 +575,7 @@ fn parse_launch(mut request: Request<'_>) -> Result<Launch, Errno> {
         if request.is_empty() {
             break;
         }
-        let (digits, rest) = request.split(|byte| byte == b';');
+        let (digits, rest) = request.split(b";");
         if digits.len() < 2 || !digits.len().is_multiple_of(2) {
             return Err(Errno::Malformed);
         }
@@ -595,12 +587,10 @@ fn parse_launch(mut request: Request<'_>) -> Result<Launch, Errno> {
         request = rest.unwrap_or(request.skip(digits.len()));
     }
 
-    let [title_id, media_type, flags] = arguments
-        .each_ref()
-        .map(|argument| Request::new(argument, SIZE));
+    let [title_id, media_type, flags] = arguments.each_ref().map(|argument| Request::new(argument));
     let number = |argument: Request<'_>, base, max| {
-        let values = argument.list(0, 0, base, max);
-        values.map(|([value], _)| value).ok_or(Errno::Invalid)
+        let number = argument.last_number(0, base, max);
+        number.map(|(value, _)| value).ok_or(Errno::Invalid)
     };
     if title_id.is_empty() {
         return Err(Errno::Invalid);
@@ -626,7 +616,7 @@ mod tests {
     use super::*;
 
     fn launch(text: &[u8]) -> Result<Launch, Errno> {
-        parse_launch(Request::new(text, text.len()))
+        parse_launch(Request::new(text))
     }
 
     #[test]

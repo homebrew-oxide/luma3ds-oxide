@@ -4,9 +4,9 @@
 
 use crate::Errno;
 use crate::context::Session;
-use crate::packet::{CONTENT_SIZE, Closed, Reply};
+use crate::packet::{CONTENT_SIZE, Reply};
 use crate::platform::Platform;
-use crate::request::{Base, Request, unescape};
+use crate::request::{Request, unescape};
 
 pub(crate) const PAGE: usize = 0x1000;
 
@@ -74,16 +74,12 @@ impl<P: Platform> Session<'_, P> {
     /// `m` asks for memory.
     #[doc(alias("GDB_HandleReadMemory", "GDB_SendMemory"))]
     pub fn send_memory(&mut self, request: Request<'_>) -> Reply {
-        let Some(([address, len], _)) = request.hex(0) else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let ([address, len], _) = request.hex(b",\0")?;
         let mut buffer = [0; HEX_BYTES];
-        let Some(buffer) = buffer.get_mut(..len as usize) else {
-            return self.reply_error(Errno::NoMemory);
-        };
+        let buffer = buffer.get_mut(..len as usize).ok_or(Errno::NoMemory)?;
         match self.read_memory(address, buffer) {
-            0 => self.reply_error(Errno::Fault),
-            len => self.reply_with(|packet| packet.push_hex(&buffer[..len])),
+            0 => Err(Errno::Fault),
+            len => self.reply_hex(b"", &buffer[..len]),
         }
     }
 
@@ -97,11 +93,7 @@ impl<P: Platform> Session<'_, P> {
             if size == 0 {
                 return;
             }
-            let reply = self.reply_with(|packet| {
-                packet.push(b"O")?;
-                packet.push_hex(&part[..size])
-            });
-            if reply == Err(Closed) || size != part.len() {
+            if self.print(&part[..size]).is_err() || size != part.len() {
                 return;
             }
             sent += size as u32;
@@ -112,64 +104,55 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_HandleWriteMemory")]
     pub fn receive_memory(&mut self, request: Request<'_>) -> Reply {
         let mut data = [0; HEX_BYTES];
-        let result = parse_memory(request).and_then(|(address, len, digits)| {
-            if len.wrapping_mul(2) as usize >= digits.capacity() {
-                return Err(Errno::NoMemory);
-            }
-            // More bytes than that are not in the packet.
-            let data = data.get_mut(..len as usize).ok_or(Errno::Malformed)?;
-            if digits.decode_hex(data) != data.len() {
-                return Err(Errno::Malformed);
-            }
-            self.write_memory(address, data)
-        });
-        self.reply_result(result)
+        let (address, len, digits) = parse_memory(request)?;
+        if len.wrapping_mul(2) as usize >= digits.capacity() {
+            return Err(Errno::NoMemory);
+        }
+        // More bytes than that are not in the packet.
+        let data = data.get_mut(..len as usize).ok_or(Errno::Malformed)?;
+        if digits.decode_hex(data) != data.len() {
+            return Err(Errno::Malformed);
+        }
+        self.write_memory(address, data)?;
+        self.reply_ok()
     }
 
     /// `X` writes memory from binary data.
     #[doc(alias = "GDB_HandleWriteMemoryRaw")]
     pub fn receive_binary_memory(&mut self, request: Request<'_>) -> Reply {
-        let (address, len, content) = match parse_memory(request) {
-            Ok(memory) => memory,
-            Err(error) => return self.reply_error(error),
-        };
+        let (address, len, content) = parse_memory(request)?;
         let len = len as usize;
         if len >= content.capacity() {
-            return self.reply_error(Errno::NoMemory);
+            return Err(Errno::NoMemory);
         }
         let mut data = [0; CONTENT_SIZE];
         // The size is that of the result, but the original takes only as many bytes of the packet.
         let size = unescape(content, len, &mut data);
         if size != len {
-            return self.reply(format_args!("E{:02x}", size as u8));
+            return self.reply_hex(b"E", &[size as u8]);
         }
-        let result = self.write_memory(address, &data[..len]);
-        self.reply_result(result)
+        self.write_memory(address, &data[..len])?;
+        self.reply_ok()
     }
 
     /// `qSearch:memory` looks for bytes.
     #[doc(alias = "GDB_HandleQuerySearchMemory")]
     pub fn query_search(&mut self, request: Request<'_>) -> Reply {
         if !request.text().starts_with(b"memory:") {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
-        let numbers = request
-            .skip(b"memory:".len())
-            .list(b';', b';', Base::Hex, u32::MAX.into());
-        let Some(([address, len], rest)) = numbers else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let ([address, len], rest) = request.skip(b"memory:".len()).hex(b";;")?;
         let pattern = rest.skip(1);
         // The original looks for the bytes as they are in the packet, where some are escaped.
         // Only the size is that of the real pattern.
-        let len_of_pattern = unescape(pattern, pattern.data().len(), &mut [0; CONTENT_SIZE]);
-        let pattern = &pattern.data()[..len_of_pattern];
+        let data = pattern.data(self.behind);
+        let pattern = &data[..unescape(pattern, data.len(), &mut [0; CONTENT_SIZE])];
         if rest.at(0) != b';' || pattern.is_empty() {
-            return self.reply_error(Errno::Malformed);
+            return Err(Errno::Malformed);
         }
-        match self.search(address as u32, len as u32, pattern) {
+        match self.search(address, len, pattern) {
             Some(address) => self.reply(format_args!("1,{address:x}")),
-            None => self.reply(format_args!("0")),
+            None => self.reply_text("0"),
         }
     }
 
@@ -215,10 +198,11 @@ impl<P: Platform> Session<'_, P> {
 
 /// Splits `address,length:data`.
 fn parse_memory(request: Request<'_>) -> Result<(u32, u32, Request<'_>), Errno> {
-    match request.hex(b':') {
-        Some(([address, len], rest)) if rest.at(0) == b':' => Ok((address, len, rest.skip(1))),
-        _ => Err(Errno::Malformed),
+    let ([address, len], rest) = request.hex(b",:")?;
+    if rest.at(0) != b':' {
+        return Err(Errno::Malformed);
     }
+    Ok((address, len, rest.skip(1)))
 }
 
 /// Index of the first `pattern` in `memory`. Skips as far as the last byte allows each time.

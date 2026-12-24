@@ -2,13 +2,13 @@
 // Copyright (C) 2016-2020 Aurora Wright, TuxSH
 //! Threads and how packets name them.
 
-use core::fmt::{self, Display, Formatter, Write};
+use core::fmt::{self, Display, Formatter};
 
 use ctru_sys::svc::DebugThreadParameter;
 
 use crate::Errno;
 use crate::context::{Context, Session};
-use crate::packet::{CONTENT_SIZE, Reply, send_part};
+use crate::packet::{CONTENT_SIZE, Reply};
 use crate::platform::Platform;
 use crate::request::Request;
 
@@ -26,31 +26,23 @@ const RUNNING: u32 = 1;
 /// The value of the scheduling mask of a thread that has ended.
 const ENDED: u32 = 2;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Thread {
-    id: u32,
-    local_storage: u32,
-}
-
 /// The threads of the debugged process in the order in which they were created.
 pub(crate) struct Threads {
-    all: [Thread; THREADS],
     len: usize,
     /// How many there have been so far.
     #[doc(alias = "totalNbCreatedThreads")]
     pub created: u32,
+    ids: [u32; THREADS],
+    local_storages: [u32; THREADS],
 }
 
 impl Threads {
     pub const fn new() -> Self {
-        const NONE: Thread = Thread {
-            id: 0,
-            local_storage: 0,
-        };
         Self {
-            all: [NONE; THREADS],
             len: 0,
             created: 0,
+            ids: [0; THREADS],
+            local_storages: [0; THREADS],
         }
     }
 
@@ -61,31 +53,33 @@ impl Threads {
 
     /// Adds a thread, unless there are too many.
     pub fn add(&mut self, id: u32, local_storage: u32) {
-        if let Some(thread) = self.all.get_mut(self.len) {
-            *thread = Thread { id, local_storage };
+        if self.len < THREADS {
+            self.ids[self.len] = id;
+            self.local_storages[self.len] = local_storage;
             self.len += 1;
             self.created += 1;
         }
     }
 
     pub fn remove(&mut self, id: u32) {
-        let index = self.ids().position(|thread| thread == id);
-        if let Some(index) = index {
-            self.all.copy_within(index + 1..self.len, index);
+        if let Some(index) = self.find(id) {
+            self.ids.copy_within(index + 1..self.len, index);
+            self.local_storages.copy_within(index + 1..self.len, index);
             self.len -= 1;
         }
     }
 
-    pub fn ids(&self) -> impl Iterator<Item = u32> {
-        self.all[..self.len].iter().map(|thread| thread.id)
+    pub fn ids(&self) -> &[u32] {
+        &self.ids[..self.len]
+    }
+
+    fn find(&self, id: u32) -> Option<usize> {
+        self.ids().iter().position(|&thread| thread == id)
     }
 
     /// Address of the thread local storage.
     pub fn local_storage(&self, id: u32) -> Option<u32> {
-        let mut threads = self.all[..self.len].iter();
-        threads
-            .find(|thread| thread.id == id)
-            .map(|thread| thread.local_storage)
+        self.find(id).map(|index| self.local_storages[index])
     }
 }
 
@@ -116,6 +110,15 @@ pub(crate) const fn from_client(process: u32) -> u32 {
     process.wrapping_sub(1)
 }
 
+/// Reads an ID that ends at `last` or with the packet, or `-1`, which stands for all.
+fn parse_id(text: Request<'_>, last: u8) -> Result<(Option<u32>, Request<'_>), Errno> {
+    if text.at(0) == b'-' && text.at(1) == b'1' {
+        return Ok((None, text.skip(2)));
+    }
+    let ([id], rest) = text.hex(&[last])?;
+    Ok((Some(id), rest))
+}
+
 impl<P: Platform> Context<P> {
     pub fn thread_id(&self, thread: u32) -> ThreadId {
         ThreadId {
@@ -127,46 +130,40 @@ impl<P: Platform> Context<P> {
     /// Reads a process and a thread, which is zero for all or any of them. Returns them with what
     /// follows, which is `last` or the end of the packet.
     #[doc(alias = "GDB_ParseThreadId")]
-    pub fn parse_thread<'a>(&self, text: Request<'a>, last: u8) -> Option<(u32, u32, Request<'a>)> {
+    #[inline(never)]
+    pub fn parse_thread<'a>(
+        &self,
+        text: Request<'a>,
+        last: u8,
+    ) -> Result<(u32, u32, Request<'a>), Errno> {
         let mut process = self.process;
         let mut rest = text;
         if self.has_process_ids {
-            if rest.at(0) != b'p' {
-                // A process without a thread.
-                if rest.text() == b"-1" {
-                    return Some((ALL_PROCESSES, 0, rest.skip(2)));
-                }
-                let ([process], rest) = rest.hex(0)?;
-                return Some((from_client(process), 0, rest));
+            let has_thread = rest.at(0) == b'p';
+            let end = if has_thread { b'.' } else { 0 };
+            let (id, after) = parse_id(rest.skip(has_thread.into()), end)?;
+            if id.is_none() && after.at(0) != end {
+                return Err(Errno::Malformed);
             }
-            rest = rest.skip(1);
-            if rest.text().starts_with(b"-1.") {
-                process = ALL_PROCESSES;
-                rest = rest.skip(3);
-            } else {
-                let ([id], after) = rest.hex(b'.')?;
-                process = from_client(id);
-                rest = after.skip(1);
+            process = id.map_or(ALL_PROCESSES, from_client);
+            if !has_thread {
+                return Ok((process, 0, after));
             }
+            rest = after.skip(1);
         }
-
-        let (thread, rest) = if rest.text().starts_with(b"-1") {
-            (0, rest.skip(2))
-        } else {
-            let ([thread], rest) = rest.hex(last)?;
-            (thread, rest)
-        };
-        if process == ALL_PROCESSES && thread != 0 {
-            return None;
+        let (thread, rest) = parse_id(rest, last)?;
+        if process == ALL_PROCESSES && thread.unwrap_or(0) != 0 {
+            return Err(Errno::Malformed);
         }
-        Some((process, thread, rest))
+        Ok((process, thread.unwrap_or(0), rest))
     }
 
     /// Reads one thread of the debugged process.
     #[doc(alias = "GDB_ParseDecodeSingleThreadId")]
-    fn parse_own_thread(&self, text: Request<'_>) -> Option<u32> {
+    fn parse_own_thread(&self, text: Request<'_>) -> Result<u32, Errno> {
         let (process, thread, _) = self.parse_thread(text, 0)?;
-        (process == self.process && thread != 0).then_some(thread)
+        let is_valid = process == self.process && thread != 0;
+        is_valid.then_some(thread).ok_or(Errno::Malformed)
     }
 }
 
@@ -191,17 +188,36 @@ impl<P: Platform> Session<'_, P> {
         self.thread_parameter(thread, DebugThreadParameter::SchedulingMaskLow) == Some(RUNNING)
     }
 
-    /// Guesses which of `threads` the user means: the one that runs, or that would run next.
+    /// Guesses which of `threads` the user means: the one that runs, or that would run next. Returns
+    /// zero if there is none. Everything below one stands for no thread.
     #[doc(alias = "GDB_GetCurrentThreadFromList")]
-    pub fn best_thread(&self, threads: impl Iterator<Item = u32>) -> Option<u32> {
-        threads.min_by_key(|&thread| {
+    #[inline(never)]
+    pub fn best_thread(&self, threads: &[u32]) -> u32 {
+        let mut best = 0;
+        let mut best_order = (true, i32::MAX, i32::MAX);
+        for &thread in threads {
+            if thread as i32 <= 0 {
+                continue;
+            }
             let priority = self.thread_parameter(thread, DebugThreadParameter::Priority);
-            (
+            let order = (
                 !self.is_running(thread),
                 self.thread_priority(thread),
                 priority.map_or(NO_PRIORITY, |priority| priority as i32),
-            )
-        })
+            );
+            if order < best_order {
+                best = thread;
+                best_order = order;
+            }
+        }
+        best
+    }
+
+    /// Selects a thread if there is none yet.
+    pub fn choose_any_thread(&mut self) {
+        if self.current_thread == 0 {
+            self.current_thread = self.best_thread(self.threads.ids());
+        }
     }
 
     /// Whether the kernel still knows the thread.
@@ -216,13 +232,11 @@ impl<P: Platform> Session<'_, P> {
         let (for_continuing, error) = match request.at(0) {
             b'g' => (false, Errno::Malformed),
             b'c' => (true, Errno::NotPermitted),
-            _ => return self.reply_error(Errno::NotPermitted),
+            _ => return Err(Errno::NotPermitted),
         };
-        let Some((process, thread, _)) = self.parse_thread(request.skip(1), 0) else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let (process, thread, _) = self.parse_thread(request.skip(1), 0)?;
         if process != ALL_PROCESSES && process != self.process {
-            return self.reply_error(error);
+            return Err(error);
         }
         if for_continuing {
             self.thread_to_continue = thread;
@@ -235,20 +249,18 @@ impl<P: Platform> Session<'_, P> {
     /// `T` asks whether a thread is alive.
     #[doc(alias = "GDB_HandleIsThreadAlive")]
     pub fn check_thread(&mut self, request: Request<'_>) -> Reply {
-        let Some(thread) = self.parse_own_thread(request) else {
-            return self.reply_error(Errno::Malformed);
-        };
-        let is_alive = self.is_alive(thread);
-        self.reply_result(is_alive.then_some(()).ok_or(Errno::NotPermitted))
+        let thread = self.parse_own_thread(request)?;
+        if !self.is_alive(thread) {
+            return Err(Errno::NotPermitted);
+        }
+        self.reply_ok()
     }
 
     #[doc(alias = "GDB_HandleQueryCurrentThreadId")]
     pub fn query_current_thread(&mut self) -> Reply {
+        self.choose_any_thread();
         if self.current_thread == 0 {
-            self.current_thread = self.best_thread(self.threads.ids()).unwrap_or(0);
-        }
-        if self.current_thread == 0 {
-            return self.reply_error(Errno::NotPermitted);
+            return Err(Errno::NotPermitted);
         }
         let id = self.thread_id(self.current_thread);
         self.reply(format_args!("QC{id}"))
@@ -257,17 +269,14 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_GenerateThreadListData")]
     fn list_threads(&mut self) {
         for index in 0..self.threads.len {
-            let thread = self.threads.all[index].id;
+            let thread = self.threads.ids[index];
             if !self.is_alive(thread) {
                 continue;
             }
             let id = self.thread_id(thread);
             let list = &mut self.thread_list;
             let separator = if list.is_empty() { "" } else { "," };
-            if list
-                .push_whole(|list| write!(list, "{separator}{id}"))
-                .is_err()
-            {
+            if list.push_whole(format_args!("{separator}{id}")).is_err() {
                 break;
             }
         }
@@ -299,16 +308,14 @@ impl<P: Platform> Session<'_, P> {
             comma.unwrap_or(0).saturating_sub(1)
         };
         let is_last = rest.is_empty();
-        let part = (offset, length);
-        let packet = &mut context.packet;
-        let reply = send_part(self.platform, context.socket, packet, list, part, true);
+        context.packet.set_part(list, (offset, length), true);
         if is_last {
             context.thread_list_position = 0;
             context.thread_list.clear();
         } else {
             context.thread_list_position += length;
         }
-        reply
+        self.send_packet()
     }
 
     /// `QThreadEvents` turns reports about new and ended threads on and off.
@@ -317,7 +324,7 @@ impl<P: Platform> Session<'_, P> {
         self.reports_threads = match request.at(0) {
             b'0' => false,
             b'1' => true,
-            _ => return self.reply_error(Errno::Malformed),
+            _ => return Err(Errno::Malformed),
         };
         self.reply_ok()
     }
@@ -325,65 +332,46 @@ impl<P: Platform> Session<'_, P> {
     /// `qThreadExtraInfo` describes a thread for the user.
     #[doc(alias = "GDB_HandleQueryThreadExtraInfo")]
     pub fn query_thread_info(&mut self, request: Request<'_>) -> Reply {
-        let Some(thread) = self.parse_own_thread(request) else {
-            return self.reply_error(Errno::Malformed);
-        };
-        let info = ThreadInfo {
-            local_storage: self.threads.local_storage(thread).unwrap_or(0),
-            is_running: self
-                .thread_parameter(thread, DebugThreadParameter::SchedulingMaskLow)
-                .map(|mask| mask == RUNNING),
-            priority: Some(self.thread_priority(thread)).filter(|&value| value != NO_PRIORITY),
-            base_priority: self.thread_parameter(thread, DebugThreadParameter::Priority),
-            ideal_core: self.thread_parameter(thread, DebugThreadParameter::IdealProcessor),
-            core: self.thread_parameter(thread, DebugThreadParameter::CreatorProcessor),
-        };
-        self.reply_output(|output| write!(output, "{info}"))
+        let thread = self.parse_own_thread(request)?;
+        let local_storage = self.threads.local_storage(thread).unwrap_or(0);
+        let packet = self.packet.start_output();
+        packet.format(format_args!("TLS: 0x{local_storage:08x}"));
+        // The kernel does not tell some of these for each thread.
+        let mask = self.thread_parameter(thread, DebugThreadParameter::SchedulingMaskLow);
+        if let Some(mask) = mask {
+            let is_running = mask == RUNNING;
+            let text: &[u8] = if is_running {
+                b", running, "
+            } else {
+                b", idle, "
+            };
+            self.packet.push_text(text);
+        }
+        let priority = self.thread_priority(thread);
+        if priority != NO_PRIORITY {
+            self.packet
+                .format(format_args!("dynamic prio.: {priority}, "));
+        }
+        if let Some(priority) = self.thread_parameter(thread, DebugThreadParameter::Priority) {
+            self.packet
+                .format(format_args!("static prio.: {}, ", priority as i32));
+        }
+        if let Some(core) = self.thread_parameter(thread, DebugThreadParameter::IdealProcessor) {
+            self.packet.format(format_args!("ideal core: {core}, "));
+        }
+        if let Some(core) = self.thread_parameter(thread, DebugThreadParameter::CreatorProcessor) {
+            self.packet.format(format_args!("running on core {core}"));
+        }
+        self.send_packet()
     }
 
     /// `qGetTLSAddr` asks for an address in the thread local storage of a thread.
     #[doc(alias = "GDB_HandleQueryGetTLSAddr")]
     pub fn query_local_storage(&mut self, request: Request<'_>) -> Reply {
-        let Some(([thread, offset, _module], _)) = request.hex(0) else {
-            return self.reply_error(Errno::Malformed);
-        };
+        let ([thread, offset, _module], _) = request.hex(b",,\0")?;
         match self.threads.local_storage(thread) {
-            None | Some(0) => self.reply_error(Errno::Invalid),
+            None | Some(0) => Err(Errno::Invalid),
             Some(address) => self.reply(format_args!("{:08x}", address.wrapping_add(offset))),
         }
-    }
-}
-
-/// `None` stands for what the kernel does not tell.
-struct ThreadInfo {
-    local_storage: u32,
-    is_running: Option<bool>,
-    priority: Option<i32>,
-    base_priority: Option<u32>,
-    ideal_core: Option<u32>,
-    core: Option<u32>,
-}
-
-impl Display for ThreadInfo {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "TLS: 0x{:08x}", self.local_storage)?;
-        f.write_str(match self.is_running {
-            Some(true) => ", running, ",
-            Some(false) => ", idle, ",
-            None => "",
-        })?;
-        if let Some(priority) = self.priority {
-            write!(f, "dynamic prio.: {priority}, ")?;
-        }
-        if let Some(priority) = self.base_priority {
-            write!(f, "static prio.: {}, ", priority as i32)?;
-        }
-        if let Some(core) = self.ideal_core {
-            write!(f, "ideal core: {core}, ")?;
-        }
-        if let Some(core) = self.core {
-            write!(f, "running on core {core}")?;
-        }
-        Ok(())
     }
 }

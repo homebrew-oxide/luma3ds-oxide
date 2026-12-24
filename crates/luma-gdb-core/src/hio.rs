@@ -4,10 +4,8 @@
 //!
 //! The process passes the address of such a request to `OutputDebugString`, with zero as size.
 
-use core::fmt::Write;
-
 use crate::Errno;
-use crate::context::Session;
+use crate::context::{Context, Session};
 use crate::packet::Reply;
 use crate::platform::Platform;
 use crate::request::{Base, Request};
@@ -66,53 +64,46 @@ impl<P: Platform> Session<'_, P> {
     /// Passes the request on to the client.
     #[doc(alias = "GDB_SendCurrentHioRequest")]
     pub fn send_hio(&mut self) -> Reply {
-        let Some(hio) = self.hio.take() else {
-            return Ok(0);
+        let Context { hio, packet, .. } = &mut *self.context;
+        let Some(hio) = hio else {
+            return Ok(());
         };
-        let reply = self.reply_with(|packet| {
-            packet.push(b"F")?;
-            packet.push(hio.name())?;
-            let mut string_sizes = (STRING_SIZES..).step_by(4);
-            for (kind, offset) in hio.format().iter().zip((PARAMETERS..).step_by(8)) {
-                let (low, high) = (hio.word(offset), hio.word(offset + 4));
-                match kind {
-                    b'i' | b'I' | b'p' => write!(packet, ",{low:x}")?,
-                    b'l' | b'L' => {
-                        write!(packet, ",{:x}", u64::from(high) << 32 | u64::from(low))?;
-                    }
-                    b's' => {
-                        let size = string_sizes.next().map_or(0, |offset| hio.word(offset));
-                        write!(packet, ",{low:x}/{size:x}")?;
-                    }
-                    _ => {}
-                }
+        packet.start().push(b"F");
+        packet.push(hio.name());
+        let mut size_offset = STRING_SIZES;
+        for (index, kind) in hio.format().iter().enumerate() {
+            let offset = PARAMETERS + 8 * index;
+            let mut value = u64::from(hio.word(offset));
+            match kind {
+                b'i' | b'I' | b'p' | b's' => {}
+                b'l' | b'L' => value |= u64::from(hio.word(offset + 4)) << 32,
+                _ => continue,
             }
-            Ok(())
-        });
-        self.hio = Some(hio);
-        reply
+            packet.format(format_args!(",{value:x}"));
+            if *kind == b's' {
+                packet.format(format_args!("/{:x}", hio.word(size_offset)));
+                size_offset += 4;
+            }
+        }
+        self.send_packet()
     }
 
     /// `F` is the answer to a request: the result and, if it failed, an error number.
     #[doc(alias = "GDB_HandleHioReply")]
     pub fn finish_hio(&mut self, request: Request<'_>) -> Reply {
-        let Some(mut hio) = self.hio.take() else {
-            return self.reply_error(Errno::NotPermitted);
-        };
-        let Some((result, error)) = parse_reply(request) else {
-            self.hio = Some(hio);
-            return self.reply_error(Errno::Malformed);
-        };
+        let hio = self.hio.as_mut().ok_or(Errno::NotPermitted)?;
+        let (result, error) = parse_reply(request).ok_or(Errno::Malformed)?;
         hio.set(RESULT, &result.to_le_bytes());
         hio.set(ERROR, &error.to_le_bytes());
         hio.set(IS_INTERRUPTED, &[0]);
         hio.set(FORMAT, &[0; MOST_PARAMETERS + 1]);
-        let is_written = self.write_memory(hio.address, &hio.bytes);
+        let is_written = match &self.hio {
+            Some(hio) => self.write_memory(hio.address, &hio.bytes),
+            None => Ok(()),
+        };
+        self.hio = None;
         self.continue_process();
-        match is_written {
-            Ok(()) => Ok(0),
-            Err(error) => self.reply_error(error),
-        }
+        is_written
     }
 }
 
@@ -123,7 +114,7 @@ fn parse_reply(request: Request<'_>) -> Option<(u64, u32)> {
         b'-' | b'+' => request.skip(1),
         _ => request,
     };
-    let ([result], rest) = digits.list(b',', b',', Base::Hex, u64::MAX)?;
+    let (result, rest) = digits.last_number(b',', Base::Hex, u64::MAX)?;
     let result = if is_negative {
         result.wrapping_neg()
     } else {
@@ -132,7 +123,7 @@ fn parse_reply(request: Request<'_>) -> Option<(u64, u32)> {
     if rest.is_empty() {
         return Some((result, 0));
     }
-    let ([error], rest) = rest.skip(1).hex(b',')?;
+    let ([error], rest) = rest.skip(1).hex(b",").ok()?;
     // The original does not accept the flag for control and C, which would come next.
     rest.is_empty().then_some((result, error))
 }

@@ -6,7 +6,7 @@ use ctru_sys::svc::ThreadContextFlags;
 
 use crate::Errno;
 use crate::context::Session;
-use crate::packet::Reply;
+use crate::packet::{Packet, Reply};
 use crate::platform::{Platform, Registers};
 use crate::request::Request;
 
@@ -48,23 +48,34 @@ impl Location {
     }
 }
 
-/// The registers as they are in memory, with the numbers that stop replies have for them.
-pub(crate) fn numbered(registers: &Registers) -> impl Iterator<Item = (usize, [u8; 8], usize)> {
-    let numbers = (0..=15).chain([0x19]).chain(0x1a..=0x2b);
-    numbers.scan(0, |index, number| {
-        let size = if (0x1a..=0x29).contains(&number) {
-            2
-        } else {
-            1
+/// Writes the registers as stop replies have them, with a number for each.
+pub(crate) fn push_numbered(packet: &mut Packet, registers: &Registers) {
+    let mut words = &registers[..];
+    for number in 0..=0x2b {
+        let size = match number {
+            0x10..=0x18 => continue,
+            0x1a..=0x29 => 2,
+            _ => 1,
         };
-        let words = &registers[*index..][..size];
-        *index += size;
-        let mut bytes = [0; 8];
-        for (bytes, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
-            *bytes = word.to_le_bytes();
-        }
-        Some((number, bytes, 4 * size))
-    })
+        let register;
+        (register, words) = words.split_at(size);
+        packet.format(format_args!("{number:x}:"));
+        push_words(packet, register);
+        packet.push(b";");
+    }
+}
+
+fn push_words(packet: &mut Packet, words: &[u32]) {
+    for word in words {
+        packet.push_hex(&word.to_le_bytes());
+    }
+}
+
+/// Takes registers from their bytes.
+fn set_words(words: &mut [u32], bytes: &[u8]) {
+    for (word, bytes) in words.iter_mut().zip(bytes.as_chunks().0) {
+        *word = u32::from_le_bytes(*bytes);
+    }
 }
 
 impl<P: Platform> Session<'_, P> {
@@ -92,13 +103,9 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_HandleReadRegisters")]
     pub fn read_registers(&mut self) -> Reply {
         let thread = self.select_thread();
-        match self.registers(thread, ThreadContextFlags::ALL) {
-            Ok(registers) => self.reply_with(|packet| {
-                let mut words = registers.iter();
-                words.try_for_each(|word| packet.push_hex(&word.to_le_bytes()))
-            }),
-            Err(error) => self.reply_error(error),
-        }
+        let registers = self.registers(thread, ThreadContextFlags::ALL)?;
+        push_words(self.packet.start(), &registers);
+        self.send_packet()
     }
 
     /// `G` sets all registers.
@@ -107,49 +114,34 @@ impl<P: Platform> Session<'_, P> {
         let thread = self.select_thread();
         let mut bytes = [0; REGISTER_BYTES];
         if request.decode_hex(&mut bytes) != REGISTER_BYTES {
-            return self.reply_error(Errno::NotPermitted);
+            return Err(Errno::NotPermitted);
         }
         let mut registers: Registers = [0; _];
-        for (register, bytes) in registers.iter_mut().zip(bytes.as_chunks().0) {
-            *register = u32::from_le_bytes(*bytes);
-        }
-        let result = self.set_registers(thread, &registers, ThreadContextFlags::ALL);
-        self.reply_result(result)
+        set_words(&mut registers, &bytes);
+        self.set_registers(thread, &registers, ThreadContextFlags::ALL)?;
+        self.reply_ok()
     }
 
     /// `p` asks for one register.
     #[doc(alias = "GDB_HandleReadRegister")]
     pub fn read_register(&mut self, request: Request<'_>) -> Reply {
         let thread = self.select_thread();
-        let Some(([number], _)) = request.hex(0) else {
-            return self.reply_error(Errno::Malformed);
-        };
-        let Some(Location { flags, index, size }) = Location::of(number) else {
-            return self.reply_error(Errno::Invalid);
-        };
-        match self.registers(thread, flags) {
-            Ok(registers) => self.reply_with(|packet| {
-                let mut words = registers[index..][..size].iter();
-                words.try_for_each(|word| packet.push_hex(&word.to_le_bytes()))
-            }),
-            Err(error) => self.reply_error(error),
-        }
+        let ([number], _) = request.hex(b"\0")?;
+        let Location { flags, index, size } = Location::of(number).ok_or(Errno::Invalid)?;
+        let registers = self.registers(thread, flags)?;
+        push_words(self.packet.start(), &registers[index..][..size]);
+        self.send_packet()
     }
 
     /// `P` sets one register.
     #[doc(alias = "GDB_HandleWriteRegister")]
     pub fn write_register(&mut self, request: Request<'_>) -> Reply {
         let thread = self.select_thread();
-        let result = match request.hex(b'=') {
-            Some(([number], rest)) if rest.at(0) == b'=' => {
-                self.set_register(thread, number, rest.skip(1))
-            }
-            _ => Err(Errno::Malformed),
-        };
-        self.reply_result(result)
-    }
-
-    fn set_register(&self, thread: u32, number: u32, value: Request<'_>) -> Result<(), Errno> {
+        let ([number], rest) = request.hex(b"=")?;
+        if rest.at(0) != b'=' {
+            return Err(Errno::Malformed);
+        }
+        let value = rest.skip(1);
         let Location { flags, index, size } = Location::of(number).ok_or(Errno::Invalid)?;
         let mut bytes = [0; 8];
         let bytes = &mut bytes[..4 * size];
@@ -157,9 +149,8 @@ impl<P: Platform> Session<'_, P> {
             return Err(Errno::Invalid);
         }
         let mut registers = self.registers(thread, flags)?;
-        for (register, bytes) in registers[index..].iter_mut().zip(bytes.as_chunks().0) {
-            *register = u32::from_le_bytes(*bytes);
-        }
-        self.set_registers(thread, &registers, flags)
+        set_words(&mut registers[index..], bytes);
+        self.set_registers(thread, &registers, flags)?;
+        self.reply_ok()
     }
 }

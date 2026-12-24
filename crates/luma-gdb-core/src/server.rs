@@ -15,12 +15,11 @@ use ctru_sys::{RawHandle, Result, ResultCode};
 
 use crate::connections::{Client, Connections, Owner, Wish};
 use crate::context::{Context, Flags, Session, State, Watch};
-use crate::events::Step;
-use crate::packet::{Closed, Received};
+use crate::packet::{Received, Reply};
 use crate::platform::{Platform, SocketError};
 use crate::request::{BUFFER_SIZE, Request};
 use crate::watchpoints::Watchpoints;
-use crate::{FIRST_PORT, NEXT_APPLICATION_PORT, PROCESSES};
+use crate::{Errno, FIRST_PORT, NEXT_APPLICATION_PORT, PROCESSES};
 
 /// Ports for processes that are already running.
 const PROCESS_PORTS: RangeInclusive<u16> = FIRST_PORT..=NEXT_APPLICATION_PORT - 1;
@@ -68,19 +67,10 @@ pub(crate) struct Events<H> {
     pub started: H,
 }
 
-/// The GDB server.
+/// The GDB server. The contexts are at the end for the same reason as in [`Context`].
 #[doc(alias = "GDBServer")]
+#[repr(C)]
 pub struct Server<P: Platform> {
-    /// Do not wait for the monitor while one of these is locked.
-    #[doc(alias = "ctxs")]
-    pub(crate) contexts: [Mutex<Context<P>>; PROCESSES],
-    pub(crate) watchpoints: Mutex<Watchpoints>,
-    /// Do not lock a context while this is locked.
-    connections: Mutex<Connections<P::Socket>>,
-    /// Index of the context for the next application.
-    #[doc(alias = "nextApplicationGdbCtx")]
-    next_application: Mutex<Option<usize>>,
-    pub(crate) events: OnceLock<Events<P::Handle>>,
     is_running: AtomicBool,
     pub(crate) is_monitored: AtomicBool,
     /// How many threads work for the server, and one more until everything is cleaned up.
@@ -89,6 +79,16 @@ pub struct Server<P: Platform> {
     /// Why the server did not start.
     #[doc(alias = "init_result")]
     result: AtomicI32,
+    pub(crate) events: OnceLock<Events<P::Handle>>,
+    /// Index of the context for the next application.
+    #[doc(alias = "nextApplicationGdbCtx")]
+    next_application: Mutex<Option<usize>>,
+    pub(crate) watchpoints: Mutex<Watchpoints>,
+    /// Do not lock a context while this is locked.
+    connections: Mutex<Connections<P::Socket>>,
+    /// Do not wait for the monitor while one of these is locked.
+    #[doc(alias = "ctxs")]
+    pub(crate) contexts: [Mutex<Context<P>>; PROCESSES],
 }
 
 impl<P: Platform> Server<P> {
@@ -237,6 +237,8 @@ impl<P: Platform> Server<P> {
             server: self,
             platform,
             context,
+            behind: 0,
+            then: None,
         }
     }
 
@@ -475,28 +477,28 @@ impl<P: Platform> Server<P> {
 
     /// Reads a packet of the client and does what it says.
     #[doc(alias = "GDB_DoPacket")]
-    fn answer(&self, platform: &P, index: usize) -> core::result::Result<(), Closed> {
+    fn answer(&self, platform: &P, index: usize) -> Reply {
         let mut buffer = [0; BUFFER_SIZE + 2];
         let mut context = self.contexts[index].lock();
         if context.state == State::Disconnected {
-            return Err(Closed);
+            return Err(Errno::Closed);
         }
         let was_continuing = context.flags.contains(Flags::CONTINUING);
 
         let mut session = self.session(platform, &mut context);
-        let mut step = match session.receive(&mut buffer)? {
-            Received::Nothing => Step::Done(Ok(0)),
+        let mut reply = match session.receive(&mut buffer)? {
+            Received::Nothing => Ok(()),
             Received::Break => {
                 session.handle_break();
-                Step::Done(Ok(0))
+                Ok(())
             }
-            Received::Command(end) => session.handle(Request::new(&buffer[1..], end - 1)),
+            Received::Command(end) => {
+                session.behind = buffer.len() - end;
+                session.handle(Request::new(&buffer[1..]))
+            }
         };
-        let reply = loop {
-            let then = match step {
-                Step::Done(reply) => break reply,
-                Step::Detach(then) => then,
-            };
+        let mut then = session.then;
+        while let Some(next) = then {
             context.state = State::Detaching;
             drop(context);
             self.stop_watching(platform, index);
@@ -504,15 +506,21 @@ impl<P: Platform> Server<P> {
             let mut session = self.session(platform, &mut context);
             session.detach();
             session.flags &= Flags::CONNECTION;
-            step = session.finish_detaching(then);
-        };
+            reply = session.finish_detaching(next);
+            then = session.then;
+        }
+        if let Err(error) = reply
+            && error != Errno::Closed
+        {
+            reply = self.session(platform, &mut context).reply_error(error);
+        }
 
         if context.state == State::Detaching {
             if !context.flags.contains(Flags::EXTENDED_REMOTE) {
-                return Err(Closed);
+                return Err(Errno::Closed);
             }
             context.state = State::Connected;
-            return reply.map(drop);
+            return reply;
         }
         let is_continuing = context.flags.contains(Flags::CONTINUING);
         if was_continuing && !is_continuing {
@@ -527,7 +535,7 @@ impl<P: Platform> Server<P> {
             context.is_continued = true;
             self.update_monitor(platform);
         }
-        reply.map(drop)
+        reply
     }
 
     /// Finds the context of a process.
