@@ -9,6 +9,7 @@ mod bitmap;
 pub mod canvas;
 pub mod display;
 pub mod files;
+pub mod filters;
 mod font;
 pub mod format;
 pub mod input;

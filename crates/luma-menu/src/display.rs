@@ -76,6 +76,12 @@ pub const BOTTOM: ScreenRegisters = ScreenRegisters::new(0x1040_0500, 0x1020_2A0
 // SAFETY: a register of the LCDs.
 pub const PARALLAX: Reg<u32> = unsafe { register(0x1020_2000) };
 
+/// Line that the bottom screen shows, and the first one after the image. Unlike the top screen, it
+/// has only one mode.
+#[doc(alias("GPU_FB_BOTTOM_VCOUNT", "GPU_FB_BOTTOM_VBLANK"))]
+// SAFETY: registers of the display.
+const BOTTOM_LINE: [Reg<u32>; 2] = unsafe { [register(0x1040_0554), register(0x1040_0530)] };
+
 /// Bit 0 of these is set while the GPU fills, copies or draws.
 #[doc(alias("GPU_PSC0_CNT", "GPU_PSC1_CNT", "GPU_TRANSFER_CNT", "GPU_CMDLIST_CNT"))]
 // SAFETY: registers of the GPU, which this module only reads.
@@ -100,4 +106,17 @@ impl Panel {
 /// Waits until the GPU has nothing to do. The programs must not run meanwhile.
 pub(crate) fn wait_until_idle() {
     while BUSY.iter().any(|register| register.read() & 1 != 0) {}
+}
+
+/// Sets what `panel` shows for each value of red, green and blue. The GPU must not work on anything.
+pub(crate) fn write_colors(panel: Panel, colors: &[u32; 256]) {
+    let [line, end] = BOTTOM_LINE;
+    // The display uses the colors at once, so they change between two images.
+    while !(0..4).contains(&line.read().wrapping_sub(end.read())) {}
+
+    let registers = panel.registers();
+    registers.color_index.write(0);
+    for &color in colors {
+        registers.color_element.write(color);
+    }
 }

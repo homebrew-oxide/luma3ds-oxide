@@ -12,6 +12,7 @@ bytemuck.workspace = true
 ctru-ipc.workspace = true
 ctru-services.workspace = true
 ctru-sys.workspace = true
+libm.workspace = true
 luma-abi.workspace = true
 luma-config.workspace = true
 luma-mmio.workspace = true

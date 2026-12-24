@@ -291,6 +291,7 @@ dependencies = [
  "ctru-ipc",
  "ctru-services",
  "ctru-sys",
+ "libm",
  "luma-abi",
  "luma-config",
  "luma-mmio",

@@ -18,6 +18,7 @@ ctru-ipc = { path = "../libctru-oxide/crates/ctru-ipc" }
 ctru-services = { path = "../libctru-oxide/crates/ctru-services" }
 ctru-sys = { path = "../libctru-oxide/crates/ctru-sys" }
 ctru-util = { path = "../libctru-oxide/crates/ctru-util" }
+libm = "0.2.16"
 luma-abi = { path = "crates/luma-abi" }
 luma-arm9-hw = { path = "crates/luma-arm9-hw" }
 luma-boot = { path = "crates/luma-boot" }
