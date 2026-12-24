@@ -13,10 +13,14 @@ The goal is the same `boot.firm` with the same files on the SD card, the same me
 Install [rustup](https://rustup.rs/), which reads `rust-toolchain.toml`. Put [libctru-oxide](https://github.com/homebrew-oxide/libctru-oxide) in the same folder as this repository, because the system modules use it through a path.
 
 ```sh
-cargo test
+cargo test                        # Run the tests, which need no console
+cargo build-arm9 --release        # Build the first stage
+cargo build-arm11 --release       # Build its helper on the ARM11
+cargo build-k11 --release         # Build the kernel extension
+cargo build-sysmodules --release  # Build the five system modules
 ```
 
-The tests run on your computer and need no console.
+The programs link to the addresses of the original. They do not do anything yet.
 
 ## License
 
