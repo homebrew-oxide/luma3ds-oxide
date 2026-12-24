@@ -8,6 +8,17 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+luma-abi.workspace = true
+luma-arm9-hw.workspace = true
+luma-crypto.workspace = true
+luma-fat.workspace = true
+luma-headers.workspace = true
+luma-patches.workspace = true
+luma-sdmmc.workspace = true
+
+[dev-dependencies]
+luma-crypto = { workspace = true, features = ["model"] }
+luma-sdmmc = { workspace = true, features = ["model"] }
 
 [lints]
 workspace = true

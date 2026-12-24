@@ -408,6 +408,15 @@ version = "0.1.0"
 [[package]]
 name = "luma-storage"
 version = "0.1.0"
+dependencies = [
+ "luma-abi",
+ "luma-arm9-hw",
+ "luma-crypto",
+ "luma-fat",
+ "luma-headers",
+ "luma-patches",
+ "luma-sdmmc",
+]
 
 [[package]]
 name = "luma-svc"
