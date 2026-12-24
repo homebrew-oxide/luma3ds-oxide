@@ -1,0 +1,15 @@
+[package]
+name = "luma-module"
+description = "Start code and helpers of the system modules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ctru-services.workspace = true
+ctru-sys.workspace = true
+
+[lints]
+workspace = true
