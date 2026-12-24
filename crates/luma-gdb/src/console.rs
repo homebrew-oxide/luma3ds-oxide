@@ -509,8 +509,18 @@ impl Platform for Console {
     }
 
     fn create_file(&self, path: &[u16]) -> Result {
+        const EXISTS: ResultCode = ResultCode(0x0820_44BE);
+
         let (fs, archive) = sd_card()?;
-        fs.create_file(archive.raw(), utf16(path)?, Attributes::empty(), 0)
+        let (archive, path) = (archive.raw(), utf16(path)?);
+        // The code of the service for this may be one that counts as a success.
+        if fs
+            .open_file(archive, path, OpenFlags::READ, Attributes::empty())
+            .is_ok()
+        {
+            return Err(EXISTS);
+        }
+        fs.create_file(archive, path, Attributes::empty(), 0)
     }
 
     fn open_file(&self, path: &[u16], flags: OpenFlags) -> Result<File<Horizon>> {
