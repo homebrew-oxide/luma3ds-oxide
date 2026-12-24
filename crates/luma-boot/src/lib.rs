@@ -8,6 +8,8 @@
 
 mod arguments;
 mod choice;
+mod dump;
 
 pub use arguments::{BootRomStatus, InvalidLoader, Launch, Loader};
 pub use choice::{Choice, Console, choose};
+pub use dump::{Color, Dump, Line, Screen};
