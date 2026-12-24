@@ -281,6 +281,9 @@ name = "luma-k11-extension"
 version = "0.1.0"
 dependencies = [
  "luma-abi",
+ "luma-config",
+ "luma-k11",
+ "luma-mmio",
 ]
 
 [[package]]

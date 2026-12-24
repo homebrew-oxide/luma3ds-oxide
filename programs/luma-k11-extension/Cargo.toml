@@ -9,6 +9,9 @@ publish = false
 
 [target.'cfg(target_os = "none")'.dependencies]
 luma-abi.workspace = true
+luma-config.workspace = true
+luma-k11.workspace = true
+luma-mmio.workspace = true
 
 [lints]
 workspace = true
