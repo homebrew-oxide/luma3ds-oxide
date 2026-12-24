@@ -24,11 +24,17 @@ const MAX_HANDLES: usize = 16;
 #[doc(alias = "ServiceManagerServiceEntry")]
 #[derive(Clone, Copy, Debug)]
 pub struct Service {
-    pub name: &'static CStr,
+    pub name: Name,
     pub max_sessions: u32,
-    /// Ports are open to every process, while a program has to list its services.
-    #[doc(alias = "isGlobalPort")]
-    pub is_port: bool,
+}
+
+#[doc(alias = "isGlobalPort")]
+#[derive(Clone, Copy, Debug)]
+pub enum Name {
+    /// A program has to list the services that it uses.
+    Service(&'static str),
+    /// Every program may connect to a port.
+    Port(&'static CStr),
 }
 
 /// A request that a program sent.
@@ -97,9 +103,8 @@ pub fn serve_port(
     handler: &mut impl Handler,
 ) -> Result {
     let service = Service {
-        name: port,
+        name: Name::Port(port),
         max_sessions: 1,
-        is_port: true,
     };
     let mut handles = Handles::new(&[service]);
     let mut system = Module {
@@ -132,10 +137,9 @@ fn start(
         srv.subscribe(id)?;
     }
     for service in services {
-        let port = if service.is_port {
-            svc::create_port(Some(service.name), service.max_sessions as i32)?.0
-        } else {
-            srv.register_service(name(service), service.max_sessions)?
+        let port = match service.name {
+            Name::Service(name) => srv.register_service(name, service.max_sessions)?,
+            Name::Port(name) => svc::create_port(Some(name), service.max_sessions as i32)?.0,
         };
         handles.push(port.into_raw(), 0);
     }
@@ -147,8 +151,10 @@ fn stop(srv: &Srv<Horizon>, services: &[Service], notifications: &[u32]) {
     for id in subscriptions(notifications) {
         let _ = srv.unsubscribe(id);
     }
-    for service in services.iter().filter(|service| !service.is_port) {
-        let _ = srv.unregister_service(name(service));
+    for service in services {
+        if let Name::Service(name) = service.name {
+            let _ = srv.unregister_service(name);
+        }
     }
 }
 
@@ -159,10 +165,6 @@ fn subscriptions(notifications: &[u32]) -> impl Iterator<Item = u32> {
         .iter()
         .copied()
         .filter(move |id| !sent_directly(id))
-}
-
-fn name(service: &Service) -> &'static str {
-    crate::require(service.name.to_str())
 }
 
 /// The calls that [`Handles::run`] needs.
@@ -417,12 +419,11 @@ mod tests {
     }
 
     fn run(events: Vec<Event>, notifications: &[u32]) -> (Result, Vec<Call>, Log) {
-        let service = |name, is_port| Service {
+        let services = [Name::Service("abc"), Name::Port(c"def")].map(|name| Service {
             name,
             max_sessions: 2,
-            is_port,
-        };
-        let mut handles = Handles::new(&[service(c"abc", false), service(c"def", true)]);
+        });
+        let mut handles = Handles::new(&services);
         for handle in [SEMAPHORE, SERVICE, PORT] {
             handles.push(handle, 0);
         }

@@ -13,7 +13,7 @@ use ctru_sys::{Horizon, Result, ResultCode, os, svc};
 use luma_abi::IS_FOR_EXPLOIT_DEVELOPMENT;
 use luma_abi::svc::{SystemInfo, system_info_type};
 use luma_config::{BootOptions, DEFAULT_HOMEBREW_TITLE, MultiOptions, Options};
-use luma_module::services::{Handler, Message, Service, serve};
+use luma_module::services::{Handler, Message, Name, Service, serve};
 use luma_module::{connect_srv, fail, require};
 use luma_patcher::homebrew::{ARGUMENTS_SIZE, Launcher, RelocationBuffer};
 use luma_patcher::{Buffer, MemoryModeOverride, Patcher, Settings};
@@ -28,14 +28,12 @@ const UNKNOWN_COMMAND: ResultCode = ResultCode(0xD900_182F_u32 as i32);
 const HOMEBREW_LAUNCHER: usize = 1;
 const SERVICES: [Service; 2] = [
     Service {
-        name: c"Loader",
+        name: Name::Service("Loader"),
         max_sessions: 2,
-        is_port: false,
     },
     Service {
-        name: c"hb:ldr",
+        name: Name::Port(c"hb:ldr"),
         max_sessions: 2,
-        is_port: true,
     },
 ];
 

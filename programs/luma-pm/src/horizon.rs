@@ -10,7 +10,7 @@ use ctru_services::srvpm::SrvPm;
 use ctru_sys::sync::OnceLock;
 use ctru_sys::thread::{Processor, Stack, StaticThread};
 use ctru_sys::{Horizon, svc};
-use luma_module::services::{Handler, Message, Service, serve};
+use luma_module::services::{Handler, Message, Name, Service, serve};
 use luma_module::tasks::TaskRunner;
 use luma_module::{connect_srv, require, wait_for_port};
 use luma_pm_core::{
@@ -110,14 +110,12 @@ pub fn main() {
 
     const SERVED: &[Service] = &[
         Service {
-            name: c"pm:app",
+            name: Name::Service("pm:app"),
             max_sessions: 4,
-            is_port: false,
         },
         Service {
-            name: c"pm:dbg",
+            name: Name::Service("pm:dbg"),
             max_sessions: 2,
-            is_port: false,
         },
     ];
     require(serve(
