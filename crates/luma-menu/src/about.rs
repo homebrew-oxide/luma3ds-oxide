@@ -21,6 +21,7 @@ pub const SYSTEM_ITEM: Item = Item::run("System info", |overlay| {
 });
 pub const CREDITS_ITEM: Item = Item::run("Credits", |overlay| overlay.show(draw_credits));
 /// Not in releases.
+#[doc(alias = "rosalinaMenuShouldShowDebugInfo")]
 pub const DEBUG_ITEM: Item = Item::run("Debug info", show_debug_info)
     .visible_if(|| system::info(SystemInfo::IS_RELEASE) == 0);
 

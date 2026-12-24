@@ -17,6 +17,7 @@ use crate::menu::{Item, Menu};
 use crate::overlay::Overlay;
 use crate::{input, status, system};
 
+#[doc(alias = "menuCheckN3ds")]
 pub const ITEM: Item = Item::open("New 3DS menu...", &MENU).visible_if(|| system::get().is_new_3ds);
 
 const TITLE: &str = "New 3DS menu";

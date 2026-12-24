@@ -89,7 +89,12 @@ const fn output_register(value: u8, to_headphones: bool) -> u8 {
     value & !HEADPHONES_ON | IS_FIXED | headphones
 }
 
-#[doc(alias = "SysConfigMenu_SetAudioRouting")]
+#[doc(alias(
+    "SysConfigMenu_SetAudioRouting",
+    "SysConfigMenu_SetAudioRoutingAuto",
+    "SysConfigMenu_SetAudioRoutingHeadphones",
+    "SysConfigMenu_SetAudioRoutingSpeakers"
+))]
 fn set_routing(routing: AudioRouting) {
     let _ = settings::update_mcu(|settings| {
         settings.flags = settings.flags.with_audio_routing(routing);

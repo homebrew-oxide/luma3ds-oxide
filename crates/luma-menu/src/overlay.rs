@@ -325,6 +325,8 @@ fn copy_image(content: &mut SystemMemory, direction: Direction) {
 }
 
 /// Memory for an image. Only one can exist.
+#[doc(alias = "Draw_AllocateFramebufferCacheForScreenshot")]
+#[doc(alias("Draw_GetFramebufferCache", "Draw_GetFramebufferCacheSize"))]
 pub(crate) fn allocate(size: u32) -> Result<SystemMemory> {
     SystemMemory::allocate(CACHE_ADDRESS, size)
 }

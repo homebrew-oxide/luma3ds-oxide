@@ -213,7 +213,19 @@ pub fn restore() {
     toggle_gsp();
 }
 
-#[doc(alias = "ScreenFiltersMenu_SetCct")]
+#[doc(alias(
+    "ScreenFiltersMenu_SetCct",
+    "ScreenFiltersMenu_SetDefault",
+    "ScreenFiltersMenu_SetAquarium",
+    "ScreenFiltersMenu_SetOvercastSky",
+    "ScreenFiltersMenu_SetDaylight",
+    "ScreenFiltersMenu_SetFluorescent",
+    "ScreenFiltersMenu_SetHalogen",
+    "ScreenFiltersMenu_SetIncandescent",
+    "ScreenFiltersMenu_SetWarmIncandescent",
+    "ScreenFiltersMenu_SetCandle",
+    "ScreenFiltersMenu_SetEmber"
+))]
 fn set_temperature(temperature: u16) {
     let mut state = STATE.lock();
     for filter in &mut state.filters {
@@ -249,7 +261,13 @@ fn curve_title(f: &mut Formatter<'_>, panel: Panel) -> fmt::Result {
     }
 }
 
-#[doc(alias = "ScreenFiltersMenu_SetColorCurveCorrection")]
+#[doc(alias(
+    "ScreenFiltersMenu_SetColorCurveCorrection",
+    "ScreenFiltersMenu_SetTopScreenSrgbColorCurve",
+    "ScreenFiltersMenu_RestoreTopScreenColorCurve",
+    "ScreenFiltersMenu_SetBottomScreenSrgbColorCurve",
+    "ScreenFiltersMenu_RestoreBottomScreenColorCurve"
+))]
 fn toggle_curve(panel: Panel) {
     let is_changed = {
         let mut state = STATE.lock();

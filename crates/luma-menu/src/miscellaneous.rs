@@ -2,7 +2,7 @@
 // Copyright (C) 2016-2025 Aurora Wright, TuxSH
 //! Entries that fit nowhere else.
 
-use core::fmt::Display;
+use core::fmt::{self, Display, Formatter};
 
 use ctru_services::fs::ArchiveId;
 use ctru_sys::{Result, ResultCode};
@@ -39,20 +39,23 @@ static MENU: Menu = Menu {
         Item::run("Update time and date via NTP", clock::update),
         Item::run("Nullify user time offset", clock::clear_offset),
         Item::run("Dump DSP firmware", dump_dsp_firmware),
-        Item::run_with_state(
-            |f| {
-                f.write_str(if settings::mcu_flags().contains(McuFlags::FAHRENHEIT) {
-                    "Show temperature in Celsius   "
-                } else {
-                    "Show temperature in Fahrenheit"
-                })
-            },
-            |_| {
-                let _ = settings::update_mcu(|settings| settings.flags ^= McuFlags::FAHRENHEIT);
-            },
-        ),
+        Item::run_with_state(temperature_title, toggle_temperature_unit),
     ],
 };
+
+#[doc(alias = "MiscellaneousMenu_UpdateTemperatureUnitEntry")]
+fn temperature_title(f: &mut Formatter<'_>) -> fmt::Result {
+    f.write_str(if settings::mcu_flags().contains(McuFlags::FAHRENHEIT) {
+        "Show temperature in Celsius   "
+    } else {
+        "Show temperature in Fahrenheit"
+    })
+}
+
+#[doc(alias = "MiscellaneousMenu_ToggleTemperatureUnit")]
+fn toggle_temperature_unit(_: &Overlay) {
+    let _ = settings::update_mcu(|settings| settings.flags ^= McuFlags::FAHRENHEIT);
+}
 
 /// Shows a page with one text until B is pressed.
 pub(crate) fn show_text(overlay: &Overlay, text: impl Display) {

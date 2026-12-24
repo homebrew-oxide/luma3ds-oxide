@@ -117,9 +117,10 @@ fn connect_to(slot: u32) -> Result<NetworkName> {
 
     let ac = Ac::open(&system::get().srv)?;
     let mut config = ac.create_default_config()?;
-    ac.set_network_area(&mut config, AREA)?;
-    ac.set_allow_ap_type(&mut config, 1 << slot)?;
-    ac.set_request_eula_version(&mut config)?;
+    // The connection may work without some of these.
+    let _ = ac.set_network_area(&mut config, AREA);
+    let _ = ac.set_allow_ap_type(&mut config, 1 << slot);
+    let _ = ac.set_request_eula_version(&mut config);
     let event = svc::create_event(ResetType::OneShot)?;
     ac.connect_async(&config, event.raw())?;
     svc::wait_synchronization(event.raw(), WAIT_FOREVER).ok()?;

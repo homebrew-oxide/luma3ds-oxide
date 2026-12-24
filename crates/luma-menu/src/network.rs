@@ -62,6 +62,9 @@ impl Network {
         Ok(Self { soc })
     }
 
+    #[doc(alias("socSocket", "socBind", "socListen", "socAccept", "socConnect"))]
+    #[doc(alias("socPoll", "socSetsockopt", "socClose"))]
+    #[doc(alias("socRecvfrom", "socSendto", "socRecv", "socSend"))]
     pub const fn soc(&self) -> &Soc<Horizon> {
         &self.soc
     }
