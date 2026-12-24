@@ -11,6 +11,7 @@ publish = false
 ctru-services.workspace = true
 ctru-sys.workspace = true
 luma-cheats.workspace = true
+luma-gdb.workspace = true
 luma-menu.workspace = true
 luma-module.workspace = true
 

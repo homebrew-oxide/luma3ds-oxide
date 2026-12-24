@@ -21,8 +21,9 @@ static MENU: Menu = Menu {
         luma_cheats::menu::ITEM,
         new_3ds::ITEM,
         Item::run("Process list", |overlay| {
-            process_list::show(overlay, || None)
+            process_list::show(overlay, luma_gdb::running)
         }),
+        luma_gdb::ITEM,
         system_config::ITEM,
         miscellaneous::ITEM,
         config_file::SAVE_ITEM,
@@ -36,10 +37,12 @@ static MENU: Menu = Menu {
 
 const SHELL_OPENED: u32 = 0x213;
 const SHELL_CLOSED: u32 = 0x214;
+/// The process manager has an application that waits for the debugger.
+const DEBUG_APPLICATION: u32 = 0x1000;
 /// The process manager sends this before it ends the processes.
 const BEFORE_TERMINATION: u32 = 0x2000;
 
-const NOTIFICATIONS: [u32; 11] = [
+const NOTIFICATIONS: [u32; 12] = [
     TERMINATE,
     NotificationId::SLEEP_REQUESTED.0,
     NotificationId::SLEEP_DENIED.0,
@@ -50,6 +53,7 @@ const NOTIFICATIONS: [u32; 11] = [
     NotificationId::HALF_AWAKE.0,
     SHELL_OPENED,
     SHELL_CLOSED,
+    DEBUG_APPLICATION,
     BEFORE_TERMINATION,
 ];
 
@@ -95,9 +99,11 @@ impl Handler for Rosalina {
                 }
                 system::set_should_close(is_closed);
             }
+            DEBUG_APPLICATION => tasks::run(luma_gdb::attach_next_application),
             BEFORE_TERMINATION => {
                 network::release_connection(true);
                 let _ = input_redirection::stop(100_000_000);
+                luma_gdb::terminate();
                 system_config::disconnect();
                 input::stop();
                 new_3ds::stop();

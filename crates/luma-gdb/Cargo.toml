@@ -8,6 +8,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+ctru-services.workspace = true
+ctru-sys.workspace = true
+luma-abi.workspace = true
+luma-gdb-core.workspace = true
+luma-menu.workspace = true
+luma-svc.workspace = true
 
 [lints]
 workspace = true

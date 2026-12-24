@@ -275,6 +275,14 @@ dependencies = [
 [[package]]
 name = "luma-gdb"
 version = "0.1.0"
+dependencies = [
+ "ctru-services",
+ "ctru-sys",
+ "luma-abi",
+ "luma-gdb-core",
+ "luma-menu",
+ "luma-svc",
+]
 
 [[package]]
 name = "luma-gdb-core"
@@ -449,6 +457,7 @@ dependencies = [
  "ctru-services",
  "ctru-sys",
  "luma-cheats",
+ "luma-gdb",
  "luma-menu",
  "luma-module",
 ]
