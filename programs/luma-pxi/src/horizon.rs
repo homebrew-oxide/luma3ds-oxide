@@ -209,12 +209,13 @@ pub fn main() {
     close(handles.transfer);
     close(handles.sync_interrupt);
     Pxi::reset();
-    [
+    for handle in [
         termination,
         new_session,
         replies,
         srv11_received,
         srv11_replied,
-    ]
-    .map(close);
+    ] {
+        close(handle);
+    }
 }
