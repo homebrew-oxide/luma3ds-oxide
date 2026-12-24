@@ -7,6 +7,7 @@
 //! needed, for example to start threads.
 #![no_std]
 
+pub mod services;
 pub mod tasks;
 
 use core::fmt::Debug;
