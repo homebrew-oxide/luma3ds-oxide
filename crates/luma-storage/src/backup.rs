@@ -65,9 +65,9 @@ impl<H: Hardware> Storage<Drives<H>> {
     /// Updates the files after a new version of Luma3DS started for the first time.
     ///
     /// Copies the running `boot.firm` to the CTRNAND if it comes from the SD card, except in builds
-    /// for work on exploits, saves what only
-    /// this console has, and removes old files. `launched` is the path of `boot.firm`, and
-    /// `console_type` is the first byte that the MCU tells about the console.
+    /// for work on exploits. Saves what only this console has, and removes old files. `launched` is
+    /// the path of `boot.firm`, and `console_type` is the first byte that the MCU tells about the
+    /// console.
     ///
     /// [`Self::enter`] has to run before. This also goes on after errors, and returns the first one
     /// from the copy and the backup.

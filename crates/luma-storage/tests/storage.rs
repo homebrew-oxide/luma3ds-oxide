@@ -202,14 +202,13 @@ impl Hardware for TestConsole {
 
 type TestStorage = Storage<Drives<TestConsole>>;
 
-fn storage(change: impl FnOnce(&mut SdmmcModel)) -> Box<TestStorage> {
+fn storage(change: impl FnOnce(&mut SdmmcModel)) -> TestStorage {
     let mut sdmmc = SdmmcModel::default();
     sdmmc.devices[SD].sectors = volume(FILES);
     sdmmc.devices[NAND].sectors = nand();
     change(&mut sdmmc);
-    Box::new(Storage::with_disks(Drives::new(TestConsole {
-        sdmmc: Some(sdmmc),
-    })))
+    let console = TestConsole { sdmmc: Some(sdmmc) };
+    Storage::with_hardware(console, Box::leak(Box::default()))
 }
 
 fn model(storage: &mut TestStorage) -> &mut SdmmcModel {
@@ -422,7 +421,7 @@ fn works_without_a_card() {
 }
 
 /// Puts a copy of the NAND on the SD card, with another file in it.
-fn with_emunand(offset: u32, header: u32) -> Box<TestStorage> {
+fn with_emunand(offset: u32, header: u32) -> TestStorage {
     let mut other = storage(|_| ());
     fill_nand(&mut other);
     other.write("nand:/which", b"emunand").unwrap();

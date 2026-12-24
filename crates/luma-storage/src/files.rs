@@ -5,7 +5,7 @@ use core::fmt::{self, Write};
 
 use luma_fat::{Disks, Drive, Entry, Error as FatError, FileSystem, OpenFlags, Text};
 
-use crate::{Console, Drives};
+use crate::{Console, Drives, Hardware};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -43,6 +43,30 @@ impl fmt::Display for Error {
 impl core::error::Error for Error {}
 
 const COPY_BUFFER: usize = 0x10000;
+/// Size of the parts in which data for the CTRNAND is encrypted.
+pub(crate) const ENCRYPTED: usize = 0x4000;
+
+/// Memory that [`Storage`] works with. It starts as zeros, so a static with it takes no space in
+/// the program file.
+pub struct Buffers {
+    copy: [u8; COPY_BUFFER],
+    encrypted: [u8; ENCRYPTED],
+}
+
+impl Buffers {
+    pub const fn new() -> Self {
+        Self {
+            copy: [0; COPY_BUFFER],
+            encrypted: [0; ENCRYPTED],
+        }
+    }
+}
+
+impl Default for Buffers {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The files on the SD card and on the CTRNAND.
 ///
@@ -52,32 +76,29 @@ pub struct Storage<D: Disks = Drives<Console>> {
     pub(crate) system: FileSystem<D>,
     mounted: [bool; 2],
     main: Option<Drive>,
-    pub(crate) buffer: [u8; COPY_BUFFER],
+    buffer: &'static mut [u8; COPY_BUFFER],
 }
 
 impl Storage {
     /// The drives of the console. They start with the first mount.
-    pub const fn new() -> Self {
-        Self::with_disks(Drives::new(Console))
+    pub const fn new(buffers: &'static mut Buffers) -> Self {
+        Self::with_hardware(Console, buffers)
     }
 }
 
-impl Default for Storage {
-    fn default() -> Self {
-        Self::new()
+impl<H: Hardware> Storage<Drives<H>> {
+    pub const fn with_hardware(hardware: H, buffers: &'static mut Buffers) -> Self {
+        let Buffers { copy, encrypted } = buffers;
+        Self {
+            system: FileSystem::new(Drives::new(hardware, encrypted)),
+            mounted: [false; 2],
+            main: None,
+            buffer: copy,
+        }
     }
 }
 
 impl<D: Disks> Storage<D> {
-    pub const fn with_disks(disks: D) -> Self {
-        Self {
-            system: FileSystem::new(disks),
-            mounted: [false; 2],
-            main: None,
-            buffer: [0; COPY_BUFFER],
-        }
-    }
-
     pub const fn drives(&mut self) -> &mut D {
         self.system.disks_mut()
     }

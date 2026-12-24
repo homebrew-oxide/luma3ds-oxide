@@ -8,6 +8,7 @@ use luma_sdmmc::{CtrPartition, Sdmmc};
 
 use crate::Storage;
 use crate::emunand::{self, EmuNand, Patcher};
+use crate::files::ENCRYPTED;
 
 /// What the storage needs from the console. [`Console`](crate::Console) is the real one.
 pub trait Hardware {
@@ -56,26 +57,23 @@ impl<H: Hardware> Started<H> {
     }
 }
 
-/// Size of the parts in which data for the CTRNAND is encrypted.
-const ENCRYPTED: usize = 0x4000;
-
 /// The SD card and the CTRNAND of the NAND or of an EmuNAND.
 pub struct Drives<H: Hardware> {
     pub(crate) hardware: H,
     started: Option<Started<H>>,
     emunand: Option<EmuNand>,
     ctrnand: Option<(CtrNand, Location)>,
-    encrypted: [u8; ENCRYPTED],
+    encrypted: &'static mut [u8; ENCRYPTED],
 }
 
 impl<H: Hardware> Drives<H> {
-    pub const fn new(hardware: H) -> Self {
+    pub(crate) const fn new(hardware: H, encrypted: &'static mut [u8; ENCRYPTED]) -> Self {
         Self {
             hardware,
             started: None,
             emunand: None,
             ctrnand: None,
-            encrypted: [0; ENCRYPTED],
+            encrypted,
         }
     }
 
@@ -211,7 +209,7 @@ impl<H: Hardware> Disks for Drives<H> {
                 let (ctrnand, location) = self.ctrnand.as_ref().ok_or(DiskError)?;
                 let mut device = Device { sdmmc, location };
                 let data = sectors.as_flattened();
-                let buffer = &mut self.encrypted;
+                let buffer = &mut self.encrypted[..];
                 ctrnand.write(&mut started.aes, &mut device, first, data, buffer)
             }
         }

@@ -3,16 +3,19 @@
 //! Files, firmware, backups and EmuNAND of the first stage.
 //!
 //! [`Storage`] has everything that works with files. Below it, [`Drives`] joins the SD card and the
-//! encrypted CTRNAND partition to the file systems. The program keeps one of them:
+//! encrypted CTRNAND partition to the file systems. The program makes one of them, and gives it
+//! [`Buffers`] from a static:
 //!
 //! ```no_run
-//! use luma_storage::{Drive, Storage};
+//! use luma_storage::{Buffers, Drive, Storage};
 //!
-//! let mut storage = Storage::new();
+//! # fn run(buffers: &'static mut Buffers) -> Result<(), luma_storage::Error> {
+//! let mut storage = Storage::new(buffers);
 //! storage.enter(Drive::SdCard)?;
 //! let mut options = [0; 0x2000];
 //! let size = storage.read("config.ini", &mut options)?;
-//! # Ok::<(), luma_storage::Error>(())
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! # What can write to the NAND
@@ -33,5 +36,5 @@ mod firmware;
 
 pub use console::Console;
 pub use drives::{Drives, Hardware};
-pub use files::{Error, Result, Storage};
+pub use files::{Buffers, Error, Result, Storage};
 pub use luma_fat::{Drive, Entry, Text};
