@@ -5,7 +5,7 @@
 //!
 //! The functions stay in the ITCM, because the exception handlers use them.
 
-use luma_mmio::Reg;
+use luma_mmio::{Reg, Width};
 
 const STOP: u8 = 1 << 0;
 const START: u8 = 1 << 1;
@@ -21,45 +21,43 @@ pub struct NoAnswer;
 
 type Result<T = ()> = core::result::Result<T, NoAnswer>;
 
+/// The address of the registers of a bus.
+///
+/// Only the address, because the compiler puts a larger constant outside the ITCM.
 #[derive(Clone, Copy)]
-struct Bus {
-    data: Reg<u8>,
-    control: Reg<u8>,
-    control_extension: Reg<u16>,
-    clock: Reg<u16>,
-}
+struct Bus(usize);
 
 impl Bus {
-    const ALL: [Self; 3] = [
-        Self::new(0x1016_1000),
-        Self::new(0x1014_4000),
-        Self::new(0x1014_8000),
-    ];
+    const ALL: [Self; 3] = [Self(0x1016_1000), Self(0x1014_4000), Self(0x1014_8000)];
 
-    const fn new(base: usize) -> Self {
-        // SAFETY: called with the addresses above only. The buses do not access memory.
-        unsafe {
-            Self {
-                data: Reg::new(base),
-                control: Reg::new(base + 1),
-                control_extension: Reg::new(base + 2),
-                clock: Reg::new(base + 4),
-            }
-        }
+    #[inline(always)]
+    fn register<T: Width>(self, offset: usize) -> Reg<T> {
+        // SAFETY: `ALL` has the only addresses. The buses do not access memory.
+        unsafe { Reg::new(self.0 + offset) }
+    }
+
+    #[inline(always)]
+    fn data(self) -> Reg<u8> {
+        self.register(0)
+    }
+
+    #[inline(always)]
+    fn control(self) -> Reg<u8> {
+        self.register(1)
     }
 
     #[inline(always)]
     fn wait(self) {
-        while self.control.read() & ENABLE != 0 {}
+        while self.control().read() & ENABLE != 0 {}
     }
 
     #[inline(always)]
     fn send(self, value: u8, flags: u8) -> Result {
-        self.data.write(value);
-        self.control.write(ENABLE | IRQ_ENABLE | flags);
+        self.data().write(value);
+        self.control().write(ENABLE | IRQ_ENABLE | flags);
         self.wait();
-        if self.control.read() & ACK == 0 {
-            self.control.write(ENABLE | IRQ_ENABLE | ERROR | STOP);
+        if self.control().read() & ACK == 0 {
+            self.control().write(ENABLE | IRQ_ENABLE | ERROR | STOP);
             return Err(NoAnswer);
         }
         Ok(())
@@ -67,9 +65,9 @@ impl Bus {
 
     #[inline(always)]
     fn receive(self, flags: u8) -> u8 {
-        self.control.write(ENABLE | IRQ_ENABLE | READ | flags);
+        self.control().write(ENABLE | IRQ_ENABLE | READ | flags);
         self.wait();
-        self.data.read()
+        self.data().read()
     }
 }
 
@@ -78,8 +76,8 @@ impl Bus {
 pub fn init() {
     for bus in Bus::ALL {
         bus.wait();
-        bus.control_extension.write(2);
-        bus.clock.write(1280);
+        bus.register::<u16>(2).write(2);
+        bus.register::<u16>(4).write(1280);
     }
 }
 
