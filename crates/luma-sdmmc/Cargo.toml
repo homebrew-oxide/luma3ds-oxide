@@ -3,11 +3,13 @@ name = "luma-sdmmc"
 description = "Driver for the SD card and the NAND on the ARM9"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MPL-2.0 OR GPL-2.0-or-later"
 repository.workspace = true
 publish = false
 
 [dependencies]
+bitflags.workspace = true
+luma-mmio.workspace = true
 
 [lints]
 workspace = true

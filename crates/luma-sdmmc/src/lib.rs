@@ -1,4 +1,24 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! Driver for the SD card and the NAND on the ARM9.
+// SPDX-License-Identifier: MPL-2.0 OR GPL-2.0-or-later
+// Copyright (c) 2014-2015, Normmatt
+//! The SD card and the NAND of the 3DS, both behind one controller that the ARM9 drives.
+//!
+//! [`Sdmmc::start`] sets up the controller and both devices. After that, sectors move word by word
+//! through the FIFO of the controller, without DMA and without interrupts.
+//!
+//! A wrong write to the NAND leaves a console that does not start. So there is no function that
+//! writes to any sector of it. [`Sdmmc::write_ctr_partition`] takes a [`CtrPartition`], which only
+//! the driver makes, from the partition table on the NAND itself.
 #![no_std]
-#![deny(unsafe_op_in_unsafe_fn)]
+
+mod driver;
+mod partition;
+mod registers;
+#[cfg(test)]
+mod tests;
+
+pub use driver::{Error, Result, Sdmmc};
+pub use partition::{CtrPartition, find_ctr_partition};
+pub use registers::{Hardware, Register, Registers};
+
+pub const SECTOR_SIZE: usize = 512;
+pub type Sector = [u8; SECTOR_SIZE];

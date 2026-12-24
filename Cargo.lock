@@ -363,6 +363,10 @@ version = "0.1.0"
 [[package]]
 name = "luma-sdmmc"
 version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "luma-mmio",
+]
 
 [[package]]
 name = "luma-sm"
