@@ -16,7 +16,7 @@ use crate::buffer::{Buffer, physical_words};
 use crate::code::Function;
 use crate::events::{Event, GameState, channel};
 use crate::format::{Failure, Message, invalid};
-use crate::loader::{LOADER, Loader, TITLE, open};
+use crate::loader::{LOADER, Loader, open};
 use crate::memory_mode;
 use crate::parameters::{LoadParameters, MemoryStrategy};
 use crate::screens::{self, PluginMenu};
@@ -67,8 +67,8 @@ pub fn handle_request(words: &mut [u32; 64]) {
     let Failure { code, message } = mem::replace(&mut loader.error, Failure::NONE);
     match message {
         Message::None => {}
-        Message::Text(text) => screens::show_error(TITLE, text, code),
-        Message::WrongGame => screens::show_error(TITLE, &loader.names, code),
+        Message::Text(text) => screens::show_error(&text, code),
+        Message::WrongGame => screens::show_error(&loader.names, code),
     }
 }
 
@@ -117,8 +117,11 @@ fn handle(id: u16, words: &mut [u32; 64]) {
             let descriptor = mapped_buffer(count as usize, Rights::READ | Rights::WRITE);
             return reply_with(words, id, descriptor, states);
         }
-        6 => screens::show_message(buffer(1), buffer(3)),
-        7 => screens::show_error(buffer(2), buffer(4), ResultCode(arguments[0] as i32)),
+        6 => screens::show_message(&buffer(1), &buffer(3), None),
+        7 => {
+            let code = ResultCode(arguments[0] as i32);
+            screens::show_message(&buffer(2), &buffer(4), Some(code));
+        }
         8 => return reply(words, id, [0, VERSION]),
         9 => return reply_with(words, id, shared_handles(1), channel().arbiter().0),
         10 => {

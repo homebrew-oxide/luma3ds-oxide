@@ -12,24 +12,9 @@ use luma_menu::system;
 
 use crate::buffer::Buffer;
 
-/// Shows a text until B is pressed.
-#[doc(alias = "DispMessage")]
-pub fn show_message(title: impl Display, message: impl Display) {
-    show(title, |screen| {
-        screen.print(30, 30, Color::WHITE, message);
-    });
-}
-
-#[doc(alias = "DispErrMessage")]
-pub fn show_error(title: impl Display, message: impl Display, code: ResultCode) {
-    show(title, |screen| {
-        let y = screen.print(30, 30, Color::WHITE, message);
-        let text = format_args!("Error code: 0x{:08X}", code.0);
-        screen.print(30, y + 20, Color::RED, text);
-    });
-}
-
-fn show(title: impl Display, draw: impl FnOnce(&mut Screen<'_>)) {
+/// Shows a text until B is pressed, with the code of an error below it.
+#[doc(alias("DispMessage", "DispErrMessage"))]
+pub fn show_message(title: &dyn Display, message: &dyn Display, error: Option<ResultCode>) {
     let Some(overlay) = Overlay::open() else {
         return;
     };
@@ -37,7 +22,11 @@ fn show(title: impl Display, draw: impl FnOnce(&mut Screen<'_>)) {
     let mut screen = overlay.lock();
     screen.clear();
     screen.print(10, 10, Color::TITLE, title);
-    draw(&mut screen);
+    let y = screen.print(30, 30, Color::WHITE, message);
+    if let Some(code) = error {
+        let text = format_args!("Error code: 0x{:08X}", code.0);
+        screen.print(30, y + 20, Color::RED, text);
+    }
     screen.print(200, 220, Color::TITLE, "Press [B] to close");
     screen.flush();
     while !system::is_terminating() {
@@ -45,6 +34,12 @@ fn show(title: impl Display, draw: impl FnOnce(&mut Screen<'_>)) {
             break;
         }
     }
+}
+
+/// A problem of the plugin loader itself.
+#[doc(alias = "g_title")]
+pub fn show_error(message: &dyn Display, code: ResultCode) {
+    show_message(&"Plugin loader", message, Some(code));
 }
 
 /// A list of options that belongs to a plugin.

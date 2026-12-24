@@ -3,7 +3,7 @@
 //! Starts the plugin of a game, and moves it out of the way of the HOME menu.
 
 use core::ffi::CStr;
-use core::fmt::Display;
+use core::slice;
 
 use ctru_services::fs::{
     Archive, ArchiveId, Directory, DirectoryEntry, OpenFlags, Path, WriteFlags,
@@ -25,9 +25,6 @@ use crate::events::{Event, GameState, channel};
 use crate::format::{FAILED, Failure, Flags, Header, MAGIC, Message, Names, Source, invalid};
 use crate::parameters::{LoadParameters, MemoryStrategy, PathText, PluginHeader};
 use crate::screens;
-
-#[doc(alias = "g_title")]
-pub const TITLE: &str = "Plugin loader";
 
 const DEFAULT_PLUGIN: &CStr = c"/luma/plugins/default.3gx";
 const DEFAULT_SWAP_FILE: &CStr = c"/luma/plugins/.swap";
@@ -82,7 +79,7 @@ pub struct Loader {
     #[doc(alias = "g_swapFileName")]
     pub swap_path: PathText,
     #[doc(alias = "g_entries")]
-    entries: [DirectoryEntry; 10],
+    entry: DirectoryEntry,
 
     /// As the plugin got it.
     header: PluginHeader,
@@ -113,7 +110,7 @@ pub static LOADER: Mutex<Loader> = Mutex::new(Loader {
     path: PluginPath::Unknown,
     found_path: PathText::EMPTY,
     swap_path: PathText::EMPTY,
-    entries: [NO_ENTRY; 10],
+    entry: NO_ENTRY,
     header: PluginHeader::EMPTY,
     functions: Functions::new(),
     swap_checksum: 0,
@@ -146,8 +143,8 @@ fn reboot() -> ! {
     }
 }
 
-fn fail(message: impl Display, code: ResultCode) -> ! {
-    screens::show_error(TITLE, message, code);
+fn fail(message: &str, code: ResultCode) -> ! {
+    screens::show_error(&message, code);
     reboot()
 }
 
@@ -234,18 +231,14 @@ impl Loader {
         let sd_card = fs.open_archive(ArchiveId::SDMC, Path::EMPTY)?;
         let folder = open_folder(sd_card.raw(), &self.found_path)?;
         self.found_path.push(b"/");
-        loop {
-            let count = read_folder(&folder, &mut self.entries)?;
-            if count == 0 {
-                return Err(NOT_FOUND);
-            }
-            let entries = self.entries.iter().take(count);
-            if let Some((name, length)) = entries.filter_map(plugin_name).next() {
+        while read_folder(&folder, &mut self.entry)? != 0 {
+            if let Some((name, length)) = plugin_name(&self.entry) {
                 self.found_path.push(&name[..length]);
                 self.path = PluginPath::Found;
                 return Ok(());
             }
         }
+        Err(NOT_FOUND)
     }
 
     #[inline(never)]
@@ -324,7 +317,7 @@ impl Loader {
 
     fn free_block(&mut self) {
         if let Some(Err(code)) = self.block.take().map(Block::free) {
-            screens::show_error(TITLE, "Couldn't free memblock", code);
+            screens::show_error(&"Couldn't free memblock", code);
         }
     }
 
@@ -557,8 +550,8 @@ fn open_folder(archive: Archive, path: &PathText) -> Result<Directory<Horizon>> 
 }
 
 #[inline(never)]
-fn read_folder(folder: &Directory<Horizon>, entries: &mut [DirectoryEntry]) -> Result<usize> {
-    folder.read(entries).map(|count| count as usize)
+fn read_folder(folder: &Directory<Horizon>, entry: &mut DirectoryEntry) -> Result<u32> {
+    folder.read(slice::from_mut(entry))
 }
 
 /// The name of a file as UTF-8, with its length, if it is a plugin.
