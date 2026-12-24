@@ -146,11 +146,11 @@ fn spawn(main: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
 }
 
 pub fn main() {
-    // SAFETY: nothing else uses the array.
     #[allow(
         clippy::deref_addrof,
         reason = "a plain borrow of a mutable static is worse"
     )]
+    // SAFETY: nothing else uses the array.
     ctru_sys::use_as_heap(unsafe { &mut *(&raw mut HEAP) });
 
     let termination = keep(svc::create_event(ResetType::Sticky));
