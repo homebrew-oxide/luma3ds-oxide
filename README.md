@@ -35,6 +35,7 @@ Environment variables change what a build does:
 | --- | --- |
 | `HBLDR_DEFAULT_3DSX_TID` | Set the title that starts the homebrew launcher, as 16 hexadecimal digits |
 | `HBLDR_DEFAULT_3DSX_TITLE_NAME` | Set the name of that title in the Rosalina menu |
+| `BUILD_FOR_EXPLOIT_DEV=1` | Pack no system module but Loader, for work on exploits |
 
 `boot.firm` has no signature, and loaders for homebrew do not check it. `cargo pack` adds one if the [key file of firmtool](https://github.com/homebrew-oxide/firmtool-oxide#readme) exists.
 

@@ -45,7 +45,8 @@ fn run() -> Result<()> {
     let target = root.join(env::var_os("CARGO_TARGET_DIR").unwrap_or("target".into()));
     let program = |triple: &str, name: &str| read(&target.join(triple).join("release").join(name));
     let mut modules = Vec::new();
-    for name in MODULES {
+    let is_for_exploits = env::var_os("BUILD_FOR_EXPLOIT_DEV").is_some_and(|value| value == "1");
+    for name in &MODULES[..if is_for_exploits { 1 } else { MODULES.len() }] {
         let elf = program("armv6k-nintendo-3ds", &format!("luma-{name}.elf"))?;
         let rsf = read(&root.join(format!("programs/luma-{name}/{name}.rsf")))?;
         modules.extend(module(&elf, &rsf).map_err(|error| format!("{name}: {error}"))?);

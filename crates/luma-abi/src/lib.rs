@@ -18,6 +18,15 @@ pub mod svc;
 /// Version of Luma3DS that programs see. Homebrew and plugins compare it with what they need.
 pub const VERSION: (u8, u8, u8) = (13, 5, 0);
 
+/// A build with the environment variable `BUILD_FOR_EXPLOIT_DEV` at 1, for work on exploits. It
+/// leaves the kernel extension, the patches for firmware launches and all system modules but Loader
+/// out, and randomizes the addresses of programs.
+#[doc(alias = "BUILD_FOR_EXPLOIT_DEV")]
+pub const IS_FOR_EXPLOIT_DEVELOPMENT: bool = matches!(
+    option_env!("BUILD_FOR_EXPLOIT_DEV"),
+    Some(value) if matches!(value.as_bytes(), b"1")
+);
+
 /// Checks size and field offsets against upstream.
 macro_rules! layout {
     ($type:ty, $size:literal, { $($field:ident: $offset:literal),* $(,)? }) => {
