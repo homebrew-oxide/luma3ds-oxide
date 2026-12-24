@@ -4,9 +4,6 @@
 #![cfg_attr(target_os = "horizon", no_std, no_main)]
 
 #[cfg(target_os = "horizon")]
-extern crate alloc;
-
-#[cfg(target_os = "horizon")]
 mod hardware;
 #[cfg(target_os = "horizon")]
 mod horizon;
