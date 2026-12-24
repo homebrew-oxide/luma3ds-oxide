@@ -17,6 +17,7 @@ pub mod format;
 mod homebrew;
 pub mod input;
 pub mod input_redirection;
+pub mod list;
 pub mod memory;
 mod memory_viewer;
 pub mod menu;

@@ -12,12 +12,11 @@ use luma_abi::svc::SystemInfo;
 
 use crate::canvas::{Canvas, Color, SPACING_X, SPACING_Y, WIDTH};
 use crate::format::{Name, Text};
+use crate::list::{PAGE, Position};
 use crate::memory::process_name;
 use crate::overlay::Overlay;
 use crate::{input, memory_viewer, network, system};
 
-#[doc(alias = "PROCESSES_PER_MENU_PAGE")]
-const PAGE: usize = 18;
 /// Most processes that the list can hold.
 const PROCESSES: usize = 0x40;
 
@@ -130,42 +129,6 @@ fn fetch(processes: &mut [Process; PROCESSES]) -> usize {
         };
     }
     count
-}
-
-#[derive(Clone, Copy, Default)]
-struct Position {
-    selected: usize,
-    count: usize,
-}
-
-impl Position {
-    const fn page(self) -> usize {
-        self.selected / PAGE
-    }
-
-    fn press(&mut self, pressed: Keys) {
-        let last = self.count.saturating_sub(1);
-        let selected = if pressed.contains(Keys::A) {
-            self.selected
-        } else if pressed.intersects(Keys::DOWN) {
-            self.selected + 1
-        } else if pressed.intersects(Keys::UP) {
-            self.selected.checked_sub(1).unwrap_or(last)
-        } else if pressed.intersects(Keys::LEFT) {
-            self.selected.checked_sub(PAGE).unwrap_or(last)
-        } else if pressed.intersects(Keys::RIGHT) {
-            if self.selected + PAGE < self.count {
-                self.selected + PAGE
-            } else if last / PAGE == self.page() {
-                self.selected % PAGE
-            } else {
-                last
-            }
-        } else {
-            self.selected
-        };
-        self.selected = if selected < self.count { selected } else { 0 };
-    }
 }
 
 fn draw(
