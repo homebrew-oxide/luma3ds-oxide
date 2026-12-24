@@ -3,8 +3,10 @@
 //! Starts the threads and reacts to what happens to the system.
 
 use ctru_services::ptmsysm::{NotificationId, PtmSysm};
-use luma_menu::menu::{self, Main, Menu};
-use luma_menu::{about, input, network, power, screenshot, settings, sleep, system, tasks};
+use luma_menu::menu::{self, Item, Main, Menu};
+use luma_menu::{
+    about, input, network, power, process_list, screenshot, settings, sleep, system, tasks,
+};
 use luma_module::require;
 use luma_module::services::{self, Handler, Message, TERMINATE};
 
@@ -13,6 +15,9 @@ static MENU: Menu = Menu {
     title: "Rosalina menu",
     items: &[
         screenshot::ITEM,
+        Item::run("Process list", |overlay| {
+            process_list::show(overlay, || None)
+        }),
         power::HOME_ITEM,
         power::POWER_ITEM,
         about::SYSTEM_ITEM,

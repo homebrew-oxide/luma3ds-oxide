@@ -4,12 +4,11 @@
 
 use core::cell::Cell;
 use core::ops::{Deref, DerefMut};
-use core::ptr;
 use core::sync::atomic::{AtomicBool, Ordering::*};
 
 use ctru_services::hid::{Hid, Keys};
 use ctru_sys::sync::{Mutex, MutexGuard};
-use ctru_sys::{Horizon, RawHandle, Result, svc};
+use ctru_sys::{Horizon, Result, svc};
 use luma_abi::svc::RosalinaState;
 
 use crate::canvas::Canvas;
@@ -17,10 +16,7 @@ use crate::display::{self, BOTTOM};
 use crate::memory::SystemMemory;
 use crate::{input, system};
 
-/// Part of the video memory that the overlay draws to, as this process sees it. The program that
-/// owns it gets its content back.
-#[doc(alias = "FB_BOTTOM_VRAM_ADDR")]
-const IMAGE_ADDRESS: u32 = 0x1F48_F000;
+/// [`image`] as the display sees it.
 #[doc(alias = "FB_BOTTOM_VRAM_PA")]
 const IMAGE_PHYSICAL_ADDRESS: u32 = 0x1848_F000;
 #[doc(alias = "FB_BOTTOM_SIZE")]
@@ -164,6 +160,14 @@ impl Overlay {
         }
     }
 
+    /// Without a program to take the screen from.
+    #[cfg(test)]
+    pub(crate) const fn for_test() -> Self {
+        Self {
+            is_open: Cell::new(true),
+        }
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.is_open.get()
     }
@@ -223,15 +227,37 @@ impl DerefMut for Screen<'_> {
     }
 }
 
-/// The image of the overlay. The video memory is mapped as long as this process runs, and it holds
-/// no other data of Rosalina. The programs that use this part do not run while an overlay is open.
-fn image() -> *mut Canvas {
-    ptr::with_exposed_provenance_mut(IMAGE_ADDRESS as usize)
-}
+#[cfg(not(test))]
+use hardware::{flush_image, image};
 
-fn flush_image() {
-    let own = RawHandle::CURRENT_PROCESS;
-    let _ = svc::flush_process_data_cache(own, IMAGE_ADDRESS, IMAGE_SIZE);
+#[cfg(test)]
+use crate::testing::{flush_image, image};
+
+#[cfg(not(test))]
+mod hardware {
+    use core::ptr;
+
+    use ctru_sys::{RawHandle, svc};
+
+    use super::IMAGE_SIZE;
+    use crate::canvas::Canvas;
+
+    /// Part of the video memory that the overlay draws to, as this process sees it. The program
+    /// that owns it gets its content back.
+    #[doc(alias = "FB_BOTTOM_VRAM_ADDR")]
+    const IMAGE_ADDRESS: u32 = 0x1F48_F000;
+
+    /// The image of the overlay. The video memory is mapped as long as this process runs, and it
+    /// holds no other data of Rosalina. The programs that use this part do not run while an
+    /// overlay is open.
+    pub(super) fn image() -> *mut Canvas {
+        ptr::with_exposed_provenance_mut(IMAGE_ADDRESS as usize)
+    }
+
+    pub(super) fn flush_image() {
+        let own = RawHandle::CURRENT_PROCESS;
+        let _ = svc::flush_process_data_cache(own, IMAGE_ADDRESS, IMAGE_SIZE);
+    }
 }
 
 impl State {

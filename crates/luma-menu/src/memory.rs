@@ -11,6 +11,8 @@ use ctru_sys::svc::{self, MemoryInfo, MemoryOperation, MemoryState, Permission};
 use ctru_sys::{Handle, RawHandle, Result, ResultCode};
 use luma_abi::svc::{MapFlags, ProcessInfo, system_info_type};
 
+use crate::files::LumaFile;
+
 const PAGE: u32 = 0x1000;
 
 /// Zeroed pages at a fixed address. They count for the loader, not for Rosalina, whose region is
@@ -204,6 +206,14 @@ impl ProcessMemory {
         for (&byte, offset) in bytes.iter().zip(offset..) {
             self.write(offset, byte);
         }
+    }
+
+    /// Writes everything to `file`.
+    pub fn save(&self, file: &mut LumaFile) -> Result {
+        let data = ptr::with_exposed_provenance(self.address as usize);
+        // SAFETY: the range is mapped. The process may change it, but the slice only goes to the
+        // kernel, which gives the pages to the file service. Nothing here reads them.
+        file.write(unsafe { slice::from_raw_parts(data, self.size as usize) })
     }
 
     /// Offset of the first place from `start` on that has these bytes.

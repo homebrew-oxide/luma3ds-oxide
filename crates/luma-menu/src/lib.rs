@@ -13,13 +13,17 @@ mod font;
 pub mod format;
 pub mod input;
 pub mod memory;
+mod memory_viewer;
 pub mod menu;
 pub mod network;
 pub mod overlay;
 pub mod power;
+pub mod process_list;
 pub mod screenshot;
 pub mod settings;
 pub mod sleep;
 mod status;
 pub mod system;
 pub mod tasks;
+#[cfg(test)]
+mod testing;

@@ -43,7 +43,11 @@ fn scan(state: &mut State) -> Option<(Keys, Keys)> {
     Some((pressed, hid.keys_held()))
 }
 
+#[cfg(test)]
+use crate::testing::wait_with;
+
 /// Calls `scan` each millisecond until a key is pressed. Returns pressed and held keys.
+#[cfg(not(test))]
 fn wait_with(mut scan: impl FnMut() -> Option<(Keys, Keys)>, timeout: Option<u32>) -> (Keys, Keys) {
     let mut held = Keys::empty();
     let mut elapsed = 0;
