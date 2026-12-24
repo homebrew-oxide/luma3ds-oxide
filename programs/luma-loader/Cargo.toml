@@ -3,12 +3,20 @@ name = "luma-loader"
 description = "System module that loads and patches titles"
 version.workspace = true
 edition.workspace = true
-license = "MIT"
+license = "MIT AND GPL-3.0-or-later"
 repository.workspace = true
 publish = false
 
 [target.'cfg(target_os = "horizon")'.dependencies]
+bytemuck.workspace = true
+ctru-ipc.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
+luma-abi.workspace = true
+luma-config.workspace = true
 luma-module.workspace = true
+luma-patcher.workspace = true
+luma-svc.workspace = true
 
 [lints]
 workspace = true

@@ -290,7 +290,15 @@ dependencies = [
 name = "luma-loader"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "ctru-ipc",
+ "ctru-services",
+ "ctru-sys",
+ "luma-abi",
+ "luma-config",
  "luma-module",
+ "luma-patcher",
+ "luma-svc",
 ]
 
 [[package]]
