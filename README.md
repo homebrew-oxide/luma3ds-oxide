@@ -4,7 +4,7 @@
 
 luma3ds-oxide is custom firmware for the Nintendo 3DS, a Rust rewrite of [Luma3DS](https://github.com/LumaTeam/Luma3DS).
 
-**Do not install it.** It is in development, does not boot a console yet, and has not run on one. Use [Luma3DS](https://github.com/LumaTeam/Luma3DS/releases) instead.
+**Do not install it.** It is in development and has not run on a console yet. The plugin loader and the debugger are missing. Use [Luma3DS](https://github.com/LumaTeam/Luma3DS/releases) instead.
 
 The goal is the same `boot.firm` with the same files on the SD card, the same menus and the same system calls for other programs.
 
@@ -26,8 +26,6 @@ cargo build-arm11 --release       # Build its helper on the ARM11
 cargo build-k11 --release         # Build the kernel extension
 cargo build-sysmodules --release  # Build the five system modules
 ```
-
-The first stage does not start a firmware yet. It turns the console off.
 
 Environment variables change what a build does:
 

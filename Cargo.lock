@@ -187,7 +187,15 @@ dependencies = [
  "luma-abi",
  "luma-arm9-hw",
  "luma-boot",
+ "luma-config",
+ "luma-crypto",
+ "luma-firm",
+ "luma-headers",
+ "luma-ini",
+ "luma-menu9",
+ "luma-patches",
  "luma-screen9",
+ "luma-storage",
 ]
 
 [[package]]

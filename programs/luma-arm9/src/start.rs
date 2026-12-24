@@ -4,7 +4,9 @@
 
 use core::ptr;
 
+use luma_arm9_hw::soc::Model;
 use luma_boot::{BootRomStatus, InvalidLoader, Launch, Loader};
+use luma_crypto::{Keys, set_up_boot_rom_key_slots};
 
 core::arch::global_asm!(
     ".section .text.start, \"ax\", %progbits",
@@ -100,11 +102,18 @@ core::arch::global_asm!(
 extern "C" fn main(argument_count: i32, arguments: *const *const u8, magic: u32) -> ! {
     // SAFETY: the loader keeps its promises about the arguments that come with the magic number.
     let launch = unsafe { read_arguments(argument_count, arguments, magic) };
+    // Other loaders set the keys, or only start us after another one did.
+    let is_from_boot_rom = magic == 0xB002 && launch.is_ok();
+    let keys = if is_from_boot_rom {
+        set_up_boot_rom_key_slots(&Keys::BUILT_IN, Model::detect())
+    } else {
+        Ok(())
+    };
     // The arguments may be in the ITCM, so this comes after them.
     //
     // SAFETY: nothing uses the ITCM yet.
     unsafe { load_itcm() };
-    crate::run(launch)
+    crate::run(launch, keys)
 }
 
 /// # Safety

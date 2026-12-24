@@ -11,7 +11,15 @@ publish = false
 luma-abi.workspace = true
 luma-arm9-hw.workspace = true
 luma-boot.workspace = true
+luma-config.workspace = true
+luma-crypto.workspace = true
+luma-firm.workspace = true
+luma-headers.workspace = true
+luma-ini.workspace = true
+luma-menu9.workspace = true
+luma-patches.workspace = true
 luma-screen9.workspace = true
+luma-storage.workspace = true
 
 [lints]
 workspace = true
