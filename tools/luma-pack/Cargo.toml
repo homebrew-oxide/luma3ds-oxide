@@ -1,0 +1,13 @@
+[package]
+name = "luma-pack"
+description = "Packs the programs into boot.firm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

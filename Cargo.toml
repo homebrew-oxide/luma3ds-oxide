@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "programs/*"]
+members = ["crates/*", "programs/*", "tools/*"]
 # The programs only do something on the console.
-default-members = ["crates/*"]
+default-members = ["crates/*", "tools/*"]
 
 [workspace.package]
 version = "0.1.0"
