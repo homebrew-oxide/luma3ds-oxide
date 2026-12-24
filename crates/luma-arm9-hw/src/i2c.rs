@@ -99,6 +99,9 @@ impl Device {
     pub const LCD_TOP: Self = Self::new(1, 0x2C);
     #[doc(alias = "I2C_DEV_LCD_BOT")]
     pub const LCD_BOTTOM: Self = Self::new(1, 0x2E);
+    /// Memory with the calibration data. Only consoles for developers have it.
+    #[doc(alias = "I2C_DEV_EEPROM")]
+    pub const EEPROM: Self = Self::new(2, 0xA0);
 
     const fn new(bus: usize, address: u8) -> Self {
         Self {
