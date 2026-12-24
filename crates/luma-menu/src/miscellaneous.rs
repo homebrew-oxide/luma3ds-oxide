@@ -59,10 +59,17 @@ fn toggle_temperature_unit(_: &Overlay) {
 
 /// Shows a page with one text until B is pressed.
 pub(crate) fn show_text(overlay: &Overlay, text: impl Display) {
-    overlay.show(|canvas| {
-        canvas.print(10, 10, Color::TITLE, TITLE);
-        canvas.print(10, 30, Color::WHITE, &text);
-    });
+    overlay.show(|canvas| draw_text(canvas, &text));
+}
+
+/// Shows a text while something goes on.
+pub(crate) fn show_progress(overlay: &Overlay, text: impl Display) {
+    overlay.draw(|canvas| draw_text(canvas, &text));
+}
+
+fn draw_text(canvas: &mut Canvas, text: &impl Display) {
+    canvas.print(10, 10, Color::TITLE, TITLE);
+    canvas.print(10, 30, Color::WHITE, text);
 }
 
 pub(crate) fn show_failure(overlay: &Overlay, code: ResultCode) {

@@ -219,6 +219,7 @@ pub(crate) fn toggle(overlay: &Overlay) {
     let outcome = if is_enabled() {
         Outcome::Stopped(stop(5_000_000_000))
     } else if system.has_service("soc:U") && (!system.is_new_3ds || system.has_service("ir:rst")) {
+        miscellaneous::show_progress(overlay, "Starting InputRedirection...");
         Outcome::Started(start())
     } else {
         Outcome::TooEarly
