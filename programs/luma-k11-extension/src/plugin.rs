@@ -79,19 +79,22 @@ pub fn signal(event: PluginEvent, timeout: Option<i64>) {
     }
 
     let caller = Caller::new();
-    let buffer = caller.command_buffer();
-    let [header, first, second, ..] = buffer;
-    let backup = [header, first, second].map(|word| word.load(Relaxed));
+    let [header, first, second, ..] = caller.command_buffer();
+    let backup = (
+        header.load(Relaxed),
+        first.load(Relaxed),
+        second.load(Relaxed),
+    );
+    let set_request = |request: (u32, u32, u32)| {
+        header.store(request.0, Relaxed);
+        first.store(request.1, Relaxed);
+        second.store(request.2, Relaxed);
+    };
     if let Some(service_manager) = session::first_of(request::SRV) {
         // SAFETY: the session is known, so it is alive.
         let client = unsafe { Object::new(session::client_of(&service_manager)) };
         if let Some(Ok(handle)) = client.map(|client| caller.create_handle(client)) {
-            for (word, value) in buffer
-                .iter()
-                .zip([PUBLISH_TO_SUBSCRIBER, EVENT_NOTIFICATION, 0])
-            {
-                word.store(value, Relaxed);
-            }
+            set_request((PUBLISH_TO_SUBSCRIBER, EVENT_NOTIFICATION, 0));
             // SAFETY: the calls only take the handle.
             unsafe {
                 call::send_sync_request(handle);
@@ -99,9 +102,7 @@ pub fn signal(event: PluginEvent, timeout: Option<i64>) {
             }
         }
     }
-    for (word, value) in buffer.iter().zip(backup) {
-        word.store(value, Relaxed);
-    }
+    set_request(backup);
 
     if let Some(done) = done_event() {
         // SAFETY: both objects are alive.
