@@ -1,13 +1,14 @@
 [package]
 name = "luma-fat"
-description = "FAT12, FAT16, FAT32 and exFAT file systems"
+description = "FAT12, FAT16 and FAT32 file systems of the SD card and the CTRNAND"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file = "LICENSE"
 repository.workspace = true
 publish = false
 
 [dependencies]
+bitflags.workspace = true
 
 [lints]
 workspace = true

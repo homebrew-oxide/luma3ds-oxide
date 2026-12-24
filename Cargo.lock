@@ -127,6 +127,9 @@ version = "0.1.0"
 [[package]]
 name = "luma-fat"
 version = "0.1.0"
+dependencies = [
+ "bitflags",
+]
 
 [[package]]
 name = "luma-firm"
