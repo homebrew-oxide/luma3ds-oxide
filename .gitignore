@@ -4,5 +4,6 @@
 *.firm
 *.cxi
 Luma3DS*.zip
+/cacert.pem
 .DS_Store
 *-keys.txt
