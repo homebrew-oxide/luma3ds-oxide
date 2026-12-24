@@ -40,7 +40,7 @@ pub struct Message<'a> {
     ///
     /// It is a copy, so the handler can send requests to other services.
     pub words: &'a mut [u32; 64],
-    /// What the program sent as static buffer 0. The command says how much of it counts.
+    /// What the program sent as static buffer 0 or 1. The command says how much of it counts.
     pub received: &'a mut [u8],
 }
 
@@ -56,9 +56,9 @@ pub trait Handler {
 
 /// Registers `services` and handles their requests until [`TERMINATE`] arrives.
 ///
-/// `receive_buffer` takes static buffer 0 of a request. Requests with a larger one fail in the
-/// program that sends them. Programs may send [`TERMINATE`] to every module, so it only has to be
-/// among `notifications` when the handler wants to know.
+/// `receive_buffer` takes static buffer 0 or 1 of a request, whichever the request has. Requests
+/// with a larger one fail in the program that sends them. Programs may send [`TERMINATE`] to every
+/// module, so it only has to be among `notifications` when the handler wants to know.
 ///
 /// # Panics
 ///
@@ -71,46 +71,64 @@ pub fn serve(
     receive_buffer: &'static mut [u8],
     handler: &mut impl Handler,
 ) -> Result {
-    // Programs that send these do so to a process, not to whoever subscribed.
-    let subscriptions = || {
-        let sent_directly = |id: &u32| matches!(*id, TERMINATE | READY_FOR_REBOOT);
-        notifications
-            .iter()
-            .copied()
-            .filter(move |id| !sent_directly(id))
-    };
     let mut handles = Handles::new(services);
     let mut system = Module {
         srv,
         receive_buffer,
     };
-    let result = (|| {
-        handles.push(srv.enable_notification()?.into_raw(), 0);
-        for id in subscriptions() {
-            srv.subscribe(id)?;
-        }
-        for service in services {
-            let port = if service.is_port {
-                svc::create_port(Some(service.name), service.max_sessions as i32)?.0
-            } else {
-                srv.register_service(name(service), service.max_sessions)?
-            };
-            handles.push(port.into_raw(), 0);
-        }
-        handles.run(&mut system, notifications, handler)
-    })();
+    let result = start(srv, services, notifications, &mut handles)
+        .and_then(|()| handles.run(&mut system, notifications, handler));
 
     for &handle in handles.all() {
         // Nothing is left to do about a handle that does not close.
         let _ = svc::close_handle(handle);
     }
-    for id in subscriptions() {
+    stop(srv, services, notifications);
+    result
+}
+
+// A request to a service takes more than 600 bytes of a stack that has 4 KiB. The functions with
+// requests stay out of the ones that wait or call the handler, which would keep this space.
+
+#[inline(never)]
+fn start(
+    srv: &Srv<Horizon>,
+    services: &[Service],
+    notifications: &[u32],
+    handles: &mut Handles,
+) -> Result {
+    handles.push(srv.enable_notification()?.into_raw(), 0);
+    for id in subscriptions(notifications) {
+        srv.subscribe(id)?;
+    }
+    for service in services {
+        let port = if service.is_port {
+            svc::create_port(Some(service.name), service.max_sessions as i32)?.0
+        } else {
+            srv.register_service(name(service), service.max_sessions)?
+        };
+        handles.push(port.into_raw(), 0);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn stop(srv: &Srv<Horizon>, services: &[Service], notifications: &[u32]) {
+    for id in subscriptions(notifications) {
         let _ = srv.unsubscribe(id);
     }
     for service in services.iter().filter(|service| !service.is_port) {
         let _ = srv.unregister_service(name(service));
     }
-    result
+}
+
+/// Programs send some notifications to a process, not to whoever subscribed.
+fn subscriptions(notifications: &[u32]) -> impl Iterator<Item = u32> {
+    let sent_directly = |id: &u32| matches!(*id, TERMINATE | READY_FOR_REBOOT);
+    notifications
+        .iter()
+        .copied()
+        .filter(move |id| !sent_directly(id))
 }
 
 fn name(service: &Service) -> &'static str {
@@ -126,7 +144,7 @@ trait System {
         reply_target: RawHandle,
         words: &mut [u32; 64],
     ) -> (i32, Result);
-    /// What the last request sent as static buffer 0.
+    /// What the last request sent as static buffer 0 or 1.
     fn received(&mut self) -> &mut [u8];
     fn notification(&mut self) -> Result<u32>;
     fn accept(&mut self, port: RawHandle) -> Result<RawHandle>;
@@ -150,8 +168,10 @@ impl System for Module<'_> {
         // SAFETY: both areas belong to this thread and nothing borrows them. The kernel writes to
         // the buffer during the call only, while `self` is borrowed.
         unsafe {
-            let descriptor = [ctru_ipc::descriptor::static_buffer(size, 0), address];
-            tls::static_buffers().cast::<[u32; 2]>().write(descriptor);
+            let buffer = |id| [ctru_ipc::descriptor::static_buffer(size, id), address];
+            tls::static_buffers()
+                .cast::<[[u32; 2]; 2]>()
+                .write([buffer(0), buffer(1)]);
             tls::command_buffer().write(*words);
             let result = svc::reply_and_receive(handles, reply_target);
             *words = tls::command_buffer().read();
@@ -163,6 +183,7 @@ impl System for Module<'_> {
         self.receive_buffer
     }
 
+    #[inline(never)]
     fn notification(&mut self) -> Result<u32> {
         self.srv.receive_notification()
     }

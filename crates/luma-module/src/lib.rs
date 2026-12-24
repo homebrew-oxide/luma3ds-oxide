@@ -72,6 +72,8 @@ pub fn wait_for_port<T>(mut connect: impl FnMut() -> Result<T>) -> T {
 
 /// Connects to the service manager. The modules of a FIRM start at the same time, so it may not be
 /// there yet.
+// Keeps the request out of the stack of `main`, see `services`.
+#[inline(never)]
 pub fn connect_srv() -> Srv<Horizon> {
     wait_for_port(|| Srv::connect(Horizon))
 }
