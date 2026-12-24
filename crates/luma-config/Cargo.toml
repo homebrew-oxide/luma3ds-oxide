@@ -1,0 +1,15 @@
+[package]
+name = "luma-config"
+description = "Options of Luma3DS and the forms they are stored in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bitflags.workspace = true
+bytemuck.workspace = true
+
+[lints]
+workspace = true
