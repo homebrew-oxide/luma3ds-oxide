@@ -10,17 +10,26 @@ The goal is the same `boot.firm` with the same files on the SD card, the same me
 
 ## Development
 
-Install [rustup](https://rustup.rs/), which reads `rust-toolchain.toml`. Put [libctru-oxide](https://github.com/homebrew-oxide/libctru-oxide) in the same folder as this repository, because the system modules use it through a path.
+Install [rustup](https://rustup.rs/), which reads `rust-toolchain.toml`. Put these repositories in the same folder as this one:
+
+| Repository | Needed for |
+| --- | --- |
+| [libctru-oxide](https://github.com/homebrew-oxide/libctru-oxide) | Everything, the system modules use it |
+| [firmtool-oxide](https://github.com/homebrew-oxide/firmtool-oxide) | `cargo pack` |
+| [project-ctr-oxide](https://github.com/homebrew-oxide/project-ctr-oxide) | `cargo pack` |
 
 ```sh
 cargo test                        # Run the tests, which need no console
+cargo pack                        # Build all programs and pack them into boot.firm
 cargo build-arm9 --release        # Build the first stage
 cargo build-arm11 --release       # Build its helper on the ARM11
 cargo build-k11 --release         # Build the kernel extension
 cargo build-sysmodules --release  # Build the five system modules
 ```
 
-The programs link to the addresses of the original. They do not do anything yet.
+The first stage does not start a firmware yet. It turns the console off.
+
+`boot.firm` has no signature, and loaders for homebrew do not check it. `cargo pack` adds one if the [key file of firmtool](https://github.com/homebrew-oxide/firmtool-oxide#readme) exists.
 
 ## License
 

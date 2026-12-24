@@ -1,4 +1,5 @@
 [alias]
+pack = "run --manifest-path tools/luma-pack/Cargo.toml --release --"
 build-arm9 = "build --target armv5te-none-eabi -Zbuild-std=core,alloc -Zbuild-std-features=compiler-builtins-mem -p luma-arm9"
 build-arm11 = "build --target armv6-none-eabi -Zbuild-std=core,alloc -Zbuild-std-features=compiler-builtins-mem -p luma-arm11"
 build-k11 = "build --target armv6-none-eabi -Zbuild-std=core,alloc -Zbuild-std-features=compiler-builtins-mem -p luma-k11-extension"

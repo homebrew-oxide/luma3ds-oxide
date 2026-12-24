@@ -1,4 +1,5 @@
 /target
+/tools/luma-pack/target
 /target-*
 *.firm
 *.cxi

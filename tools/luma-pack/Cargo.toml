@@ -1,13 +1,16 @@
+# A workspace of its own, so that only packing needs the repositories of the two libraries.
+[workspace]
+
 [package]
 name = "luma-pack"
-description = "Packs the programs into boot.firm"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
+description = "Builds the programs and packs them into boot.firm"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/homebrew-oxide/luma3ds-oxide"
 publish = false
 
 [dependencies]
-
-[lints]
-workspace = true
+firmtool = { path = "../../../firmtool-oxide/crates/firmtool" }
+makerom = { path = "../../../project-ctr-oxide/crates/makerom" }
+object = { version = "0.40", default-features = false, features = ["elf", "read_core", "std"] }
