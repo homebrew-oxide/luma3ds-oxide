@@ -27,3 +27,8 @@ fn behaves_like_the_original() {
         assert_eq!(hash(&sim.trace()), expected, "seed {seed}");
     }
 }
+
+#[test]
+fn waiting_client_gets_the_service_of_a_closed_session() {
+    assert!(run::reconnect(&Sim::new(0)));
+}

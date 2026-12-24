@@ -212,8 +212,10 @@ impl Sender {
                         require(found.ok_or(()))
                     }
                 };
-                kernel.close_handle(shared.session(service));
+                // Closing it lets the next client in, and the main thread expects an empty slot.
+                let session = shared.session(service);
                 shared.set_session(service, 0);
+                kernel.close_handle(session);
                 reply_target = 0;
                 continue;
             }
