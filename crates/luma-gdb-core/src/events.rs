@@ -577,9 +577,6 @@ fn parse_launch(mut request: Request<'_>) -> Result<Launch, Errno> {
     const SIZE: usize = 16;
 
     let mut arguments = [[0; SIZE + 1]; 3];
-    if request.is_empty() {
-        return Err(Errno::Malformed);
-    }
     for argument in &mut arguments {
         if request.is_empty() {
             break;
@@ -648,7 +645,7 @@ mod tests {
 
     #[test]
     fn wrong_programs() {
-        assert_eq!(launch(b""), Err(Errno::Malformed));
+        assert_eq!(launch(b""), Err(Errno::Invalid));
         assert_eq!(launch(b";31"), Err(Errno::Malformed));
         assert_eq!(launch(b"313"), Err(Errno::Malformed));
         assert_eq!(launch(b"00"), Err(Errno::Invalid));
