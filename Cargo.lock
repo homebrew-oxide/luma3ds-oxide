@@ -275,6 +275,17 @@ dependencies = [
 [[package]]
 name = "luma-menu"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "ctru-ipc",
+ "ctru-services",
+ "ctru-sys",
+ "luma-abi",
+ "luma-config",
+ "luma-mmio",
+ "luma-module",
+ "luma-svc",
+]
 
 [[package]]
 name = "luma-menu9"
@@ -340,6 +351,8 @@ version = "0.1.0"
 name = "luma-rosalina"
 version = "0.1.0"
 dependencies = [
+ "ctru-services",
+ "luma-menu",
  "luma-module",
 ]
 

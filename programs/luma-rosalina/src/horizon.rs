@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2016-2025 Aurora Wright, TuxSH
+//! Starts the threads and reacts to what happens to the system.
+
+use ctru_services::ptmsysm::{NotificationId, PtmSysm};
+use luma_menu::menu::{self, Main, Menu};
+use luma_menu::{about, input, network, power, screenshot, settings, sleep, system, tasks};
+use luma_module::require;
+use luma_module::services::{self, Handler, Message, TERMINATE};
+
+#[doc(alias = "rosalinaMenu")]
+static MENU: Menu = Menu {
+    title: "Rosalina menu",
+    items: &[
+        screenshot::ITEM,
+        power::HOME_ITEM,
+        power::POWER_ITEM,
+        about::SYSTEM_ITEM,
+        about::CREDITS_ITEM,
+        about::DEBUG_ITEM,
+    ],
+};
+
+const SHELL_OPENED: u32 = 0x213;
+const SHELL_CLOSED: u32 = 0x214;
+/// The process manager sends this before it ends the processes.
+const BEFORE_TERMINATION: u32 = 0x2000;
+
+const NOTIFICATIONS: [u32; 11] = [
+    TERMINATE,
+    NotificationId::SLEEP_REQUESTED.0,
+    NotificationId::SLEEP_DENIED.0,
+    NotificationId::SLEEP_ALLOWED.0,
+    NotificationId::GOING_TO_SLEEP.0,
+    NotificationId::FULLY_WAKING_UP.0,
+    NotificationId::FULLY_AWAKE.0,
+    NotificationId::HALF_AWAKE.0,
+    SHELL_OPENED,
+    SHELL_CLOSED,
+    BEFORE_TERMINATION,
+];
+
+pub fn main() {
+    let system = system::start();
+    settings::load();
+
+    menu::start(Main {
+        root: &MENU,
+        each_round: || {},
+    });
+    tasks::start();
+
+    require(services::serve(
+        &system.srv,
+        &[],
+        &NOTIFICATIONS,
+        &mut [],
+        &mut Rosalina,
+    ));
+    tasks::stop();
+    menu::join();
+}
+
+struct Rosalina;
+
+impl Handler for Rosalina {
+    fn request(&mut self, _: Message<'_>) {}
+
+    fn notification(&mut self, id: u32) {
+        match id {
+            TERMINATE => {}
+            // The first one also arrives when the system starts.
+            SHELL_OPENED | SHELL_CLOSED => {
+                let is_closed = id == SHELL_CLOSED;
+                sleep::set_closed(is_closed);
+                system::set_should_close(is_closed);
+            }
+            BEFORE_TERMINATION => {
+                network::release_connection(true);
+                input::stop();
+                system::terminate();
+            }
+            _ => handle_sleep(NotificationId(id)),
+        }
+    }
+}
+
+#[doc(alias = "handleSleepNotification")]
+fn handle_sleep(id: NotificationId) {
+    let ptm = PtmSysm::open(&system::get().srv);
+    match id {
+        NotificationId::SLEEP_REQUESTED => {
+            system::set_should_close(true);
+            // Connections do not survive it.
+            let _ = ptm.and_then(|ptm| ptm.reply_to_sleep_query(network::is_active()));
+        }
+        NotificationId::SLEEP_DENIED | NotificationId::FULLY_AWAKE => {
+            system::set_should_close(false);
+        }
+        _ => {
+            let _ = ptm.and_then(|ptm| ptm.notify_sleep_preparation_complete(id.ack_value()));
+        }
+    }
+}
