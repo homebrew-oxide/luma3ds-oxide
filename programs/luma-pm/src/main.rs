@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! System module that starts and ends processes.
+// Copyright (c) 2016-2020 TuxSH
+//! `pm`, the process manager.
 #![cfg_attr(target_os = "horizon", no_std, no_main)]
 
 #[cfg(target_os = "horizon")]
-luma_module::entry!(main);
+mod horizon;
+#[cfg(target_os = "horizon")]
+mod system;
 
+#[cfg(target_os = "horizon")]
+luma_module::entry!(horizon::main);
+
+#[cfg(not(target_os = "horizon"))]
 fn main() {}

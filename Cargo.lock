@@ -346,7 +346,20 @@ version = "0.1.0"
 name = "luma-pm"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "ctru-services",
+ "ctru-sys",
  "luma-module",
+ "luma-pm-core",
+]
+
+[[package]]
+name = "luma-pm-core"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "ctru-services",
+ "ctru-sys",
 ]
 
 [[package]]

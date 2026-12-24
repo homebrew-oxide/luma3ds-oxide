@@ -37,6 +37,7 @@ luma-mmio = { path = "crates/luma-mmio" }
 luma-module = { path = "crates/luma-module" }
 luma-patcher = { path = "crates/luma-patcher" }
 luma-patches = { path = "crates/luma-patches" }
+luma-pm-core = { path = "crates/luma-pm-core" }
 luma-plugin = { path = "crates/luma-plugin" }
 luma-screen9 = { path = "crates/luma-screen9" }
 luma-sdmmc = { path = "crates/luma-sdmmc" }

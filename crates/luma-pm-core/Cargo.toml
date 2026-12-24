@@ -1,0 +1,19 @@
+[package]
+name = "luma-pm-core"
+description = "Logic of the process manager"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+bytemuck.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
+
+[lints]
+workspace = true

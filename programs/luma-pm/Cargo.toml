@@ -8,7 +8,11 @@ repository.workspace = true
 publish = false
 
 [target.'cfg(target_os = "horizon")'.dependencies]
+bytemuck.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
 luma-module.workspace = true
+luma-pm-core.workspace = true
 
 [lints]
 workspace = true
