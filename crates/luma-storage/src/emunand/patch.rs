@@ -273,3 +273,141 @@ fn hook_prototype(process9: &mut [u8], prototype: Prototype, hooks: &Hooks) -> R
     let words = [LOAD_HOOK, CALL_HOOK, identification_hook];
     write_words(process9, &[identification], words)
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use std::vec::Vec;
+
+    use super::*;
+
+    const HOOKS: Hooks = Hooks {
+        released: 0x100,
+        v243: 0x200,
+        v238: 0x300,
+        v1200: 0x400,
+        identification: 0x500,
+        identification_v1200: 0x600,
+    };
+
+    fn patcher(new_3ds: bool, identification: Option<[u8; 16]>) -> Patcher {
+        let mut table = [0; 512];
+        table[0x1C6..0x1CA].copy_from_slice(&0x200_0000u32.to_le_bytes());
+        table[0x100..0x104].copy_from_slice(b"NCSD");
+        let (_, emunand) = super::super::locate(0, 0x1D_7800, new_3ds, |_| Some(table)).unwrap();
+        Patcher::new(emunand, new_3ds, identification)
+    }
+
+    fn put(process9: &mut [u8], offset: usize, bytes: &[u8]) {
+        process9[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+
+    fn words(process9: &[u8], offset: usize, count: usize) -> Vec<u32> {
+        let words = process9[offset..].as_chunks().0.iter();
+        words
+            .map(|word| u32::from_le_bytes(*word))
+            .take(count)
+            .collect()
+    }
+
+    #[test]
+    fn patches_released_firmware() {
+        let mut process9 = [0xFF; 0x400];
+        put(&mut process9, 0x23, &[0x21, 0x20, 0x18, 0x20]);
+        put(&mut process9, 0x2C, &0x080C_0000u32.to_le_bytes());
+        put(&mut process9, 0x30, &0x1234u32.to_le_bytes());
+        for function in [0x106, 0x186] {
+            put(&mut process9, function, &[0x1E, 0x00, 0xC8, 0x05]);
+        }
+        let mut expected = process9;
+        for function in [0x100, 0x180] {
+            put(
+                &mut expected,
+                function,
+                &[0x00, 0x4C, 0xA0, 0x47, 0x00, 0x01, 0, 0],
+            );
+        }
+        let mut patched = process9;
+        let (variables, failed) =
+            patcher(true, None).prepare(&mut patched, FirmVersion(0x10), &HOOKS);
+        assert_eq!(failed, 0);
+        assert_eq!(patched, expected);
+        let expected = Variables {
+            driver: 0x080C_1234,
+            offset: 1,
+            header: 0,
+            identification: [0; 16],
+        };
+        assert_eq!(variables, expected);
+
+        // Old firmware of the old models has the address in another form.
+        for (version, driver, failures) in [
+            (0x18, 0x080D_91D8, 0),
+            (0x1D, 0x080D_8CD0, 0),
+            (0x1F, 0x080D_8CD0, 0),
+            (0x20, 0, 1),
+            (0x25, 0x080C_1234, 0),
+        ] {
+            let mut patched = process9;
+            let version = FirmVersion(version);
+            let (variables, failed) = patcher(false, None).prepare(&mut patched, version, &HOOKS);
+            assert_eq!(
+                (variables.driver, failed),
+                (driver, failures),
+                "{version:?}"
+            );
+        }
+        let (_, failed) = patcher(true, None).prepare(&mut [0; 0x400], FirmVersion(0x49), &HOOKS);
+        assert_eq!(failed, 2);
+        // The function that writes is too far away.
+        process9[0x186] = 0;
+        let before = process9;
+        let (_, failed) = patcher(true, None).prepare(&mut process9, FirmVersion(0x49), &HOOKS);
+        assert_eq!((failed, process9), (1, before));
+    }
+
+    #[test]
+    fn patches_prototypes() {
+        const ID: [u8; 16] = *b"number of a NAND";
+        for (prototype, driver, device, transfer, identification) in [
+            (Prototype::V243, 0x080A_AF08, 0xE3A0_2000, HOOKS.v243, 0x500),
+            (Prototype::V236, 0x080C_F3C0, 0x300, HOOKS.v238, 0x500),
+            (Prototype::V238, 0x080B_F100, 0x300, HOOKS.v238, 0x500),
+            (Prototype::V1200, 0x080C_72DC, 0x100, HOOKS.v1200, 0x600),
+        ] {
+            let code = prototype_code(prototype);
+            let mut process9 = [0xFF; 0x800];
+            for function in [0x100, 0x200] {
+                put(&mut process9, function, &code.transfer);
+            }
+            // So that the changed word is aligned.
+            let setup = 0x400 - code.device.0;
+            put(&mut process9, setup, code.setup);
+            put(&mut process9, 0x500, &code.identification);
+            let before = process9;
+
+            let result = patcher(true, None).prepare_prototype(&mut process9, prototype, &HOOKS);
+            assert_eq!((result.1, process9), (Err(PatchError), before));
+            let (variables, result) =
+                patcher(true, Some(ID)).prepare_prototype(&mut process9, prototype, &HOOKS);
+            assert_eq!(result, Ok(()));
+            assert_eq!((variables.driver, variables.identification), (driver, ID));
+            let mut hook = std::vec![0xE59F_C000, 0xE12F_FF3C, transfer];
+            if prototype == Prototype::V243 {
+                hook.insert(0, 0xE52D_E004);
+            }
+            for function in [0x100, 0x200] {
+                assert_eq!(words(&process9, function, hook.len()), hook);
+            }
+            assert_eq!(words(&process9, 0x400, 1), [device]);
+            let hook = [0xE59F_C000, 0xE12F_FF3C, identification];
+            assert_eq!(words(&process9, 0x500 - 20, 3), hook);
+            let changed = process9.iter().zip(&before).filter(|(a, b)| a != b).count();
+            assert!(changed <= 4 * (2 * 4 + 1 + 3));
+
+            let result = patcher(true, Some(ID)).prepare_prototype(&mut [0; 64], prototype, &HOOKS);
+            assert_eq!(result.1, Err(PatchError));
+        }
+    }
+}
