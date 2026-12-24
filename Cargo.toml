@@ -38,6 +38,7 @@ luma-plugin = { path = "crates/luma-plugin" }
 luma-screen9 = { path = "crates/luma-screen9" }
 luma-sdmmc = { path = "crates/luma-sdmmc" }
 luma-storage = { path = "crates/luma-storage" }
+luma-sm-core = { path = "crates/luma-sm-core" }
 luma-svc = { path = "crates/luma-svc" }
 
 [workspace.lints.rust]

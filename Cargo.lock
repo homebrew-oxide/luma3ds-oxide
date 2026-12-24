@@ -225,8 +225,15 @@ version = "0.1.0"
 name = "luma-sm"
 version = "0.1.0"
 dependencies = [
+ "ctru-ipc",
+ "ctru-sys",
  "luma-module",
+ "luma-sm-core",
 ]
+
+[[package]]
+name = "luma-sm-core"
+version = "0.1.0"
 
 [[package]]
 name = "luma-storage"
