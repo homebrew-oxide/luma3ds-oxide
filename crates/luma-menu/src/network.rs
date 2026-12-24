@@ -158,8 +158,20 @@ impl State {
     }
 }
 
+/// Whether the service itself is at fault, so that more calls will not work either.
+pub const fn is_service_error(error: Error) -> bool {
+    /// Errors that the service does not have are above this.
+    const UNKNOWN: i32 = 10_000;
+
+    match error {
+        Error::Service(_) => true,
+        Error::Socket(errno) => errno.0 > UNKNOWN,
+        Error::AddressInfo(_) => false,
+    }
+}
+
 /// The code that stands for a failed socket call.
-pub(crate) fn socket_code(error: Error) -> ResultCode {
+pub fn socket_code(error: Error) -> ResultCode {
     const FAILED: ResultCode = ResultCode(-1);
 
     match error {

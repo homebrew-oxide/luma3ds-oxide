@@ -9,7 +9,7 @@ use core::net::SocketAddrV4;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::*};
 
 use ctru_services::soc::{
-    AddressFamily, Error, Linger, MessageFlags, PollEvents, PollFd, Protocol, SOL_SOCKET, Socket,
+    AddressFamily, Linger, MessageFlags, PollEvents, PollFd, Protocol, SOL_SOCKET, Socket,
     SocketOption, SocketType,
 };
 use ctru_sys::svc::{self, ResetType};
@@ -110,7 +110,6 @@ fn open_socket(network: &Network) -> Result<Socket<'_, Horizon>> {
     let socket = loop {
         match soc.socket(AddressFamily::INET, SocketType::DATAGRAM, Protocol::IP) {
             Ok(socket) => break socket,
-            Err(Error::Service(_)) => return Err(FAILED),
             // There may be no connection yet.
             Err(_) => tries += 1,
         }
@@ -139,7 +138,7 @@ fn receive(network: &Network, socket: &Socket<'_, Horizon>) {
         let mut received = sent;
         match network.soc().poll_into(&sent, &mut received, 10) {
             Ok(1..) if received[0].returned.contains(PollEvents::POLLIN) => {}
-            Err(Error::Service(_)) => return,
+            Err(error) if network::is_service_error(error) => return,
             _ => continue,
         }
         let Ok(size) = socket.receive(&mut packet, MessageFlags::empty()) else {

@@ -72,10 +72,11 @@ impl Console {
     }
 }
 
-const fn socket_error(error: Error) -> SocketError {
-    match error {
-        Error::Service(code) => SocketError::Service(code),
-        _ => SocketError::Call,
+fn socket_error(error: Error) -> SocketError {
+    if network::is_service_error(error) {
+        SocketError::Service(network::socket_code(error))
+    } else {
+        SocketError::Call
     }
 }
 
