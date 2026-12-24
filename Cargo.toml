@@ -64,7 +64,7 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 
-# `cargo build-sysmodules` sets "z", because the modules share a fixed amount of memory. This one
-# searches whole programs for what it patches.
+# `cargo build-sysmodules` sets "z" and leaves the messages of panics out, because the modules share
+# a fixed amount of memory. This one searches whole programs for what it patches.
 [profile.release.package.luma-patcher]
 opt-level = "s"
