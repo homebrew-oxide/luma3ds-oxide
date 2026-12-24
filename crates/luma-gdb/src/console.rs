@@ -121,6 +121,7 @@ impl Platform for Console {
         let _ = svc::signal_event(event.raw());
     }
 
+    #[inline(never)]
     fn clear(&self, event: &Handle) {
         let _ = svc::clear_event(event.raw());
     }

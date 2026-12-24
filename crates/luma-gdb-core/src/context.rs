@@ -18,6 +18,7 @@ use crate::platform::Platform;
 use crate::server::Server;
 use crate::text::Text;
 use crate::threads::Threads;
+use crate::transfer::{MEMORY_LIST_SIZE, PROCESS_LIST_SIZE};
 
 bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,8 +154,8 @@ pub(crate) struct Context<P: Platform> {
     pub breakpoints: Breakpoints,
     pub threads: Threads,
     pub thread_list: Text<[u8; 0x800]>,
-    pub memory_list: Text<[u8; 0x800]>,
-    pub process_list: Text<[u8; 0x1800]>,
+    pub memory_list: Text<[u8; MEMORY_LIST_SIZE]>,
+    pub process_list: Text<[u8; PROCESS_LIST_SIZE]>,
 }
 
 /// What the kernel returns for a handle that does not exist.

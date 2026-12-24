@@ -44,12 +44,14 @@ static SERVER: Server<Console> = Server::new();
 /// For work without sockets.
 static OFFLINE: Console = Console::without_network();
 
+// The original has larger stacks. These still have a few kilobytes more than the deepest calls need:
+// 12.5 KB when the client searches memory, and 5.5 KB when the monitor reports a stop.
 #[doc(alias = "debuggerSocketThreadStack")]
-static CLIENT_STACK: Stack<0x5000> = Stack::new();
+static CLIENT_STACK: Stack<0x4000> = Stack::new();
 #[doc(alias("debuggerSocketThread", "debuggerCreateSocketThread"))]
 static CLIENT_THREAD: StaticThread = StaticThread::new(&CLIENT_STACK);
 #[doc(alias = "debuggerDebugThreadStack")]
-static MONITOR_STACK: Stack<0x3000> = Stack::new();
+static MONITOR_STACK: Stack<0x2000> = Stack::new();
 #[doc(alias("debuggerDebugThread", "debuggerCreateDebugThread"))]
 static MONITOR_THREAD: StaticThread = StaticThread::new(&MONITOR_STACK);
 

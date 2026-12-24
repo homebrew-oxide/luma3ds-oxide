@@ -20,7 +20,7 @@ struct Breakpoint {
     address: u32,
     /// The instruction that was there before.
     instruction: u32,
-    size: usize,
+    size: u8,
     /// It stays when the debugger detaches.
     is_persistent: bool,
 }
@@ -106,7 +106,7 @@ impl<P: Platform> Session<'_, P> {
         let breakpoint = Breakpoint {
             address,
             instruction: u32::from_le_bytes(saved),
-            size,
+            size: size as u8,
             is_persistent,
         };
         self.breakpoints.insert(index, breakpoint);
@@ -126,7 +126,7 @@ impl<P: Platform> Session<'_, P> {
     #[doc(alias = "GDB_DisableBreakpointById")]
     fn restore(&self, index: usize) -> Result<(), Errno> {
         let breakpoint = &self.breakpoints.all[index];
-        let instruction = &breakpoint.instruction.to_le_bytes()[..breakpoint.size];
+        let instruction = &breakpoint.instruction.to_le_bytes()[..usize::from(breakpoint.size)];
         self.debug()
             .and_then(|debug| {
                 self.platform

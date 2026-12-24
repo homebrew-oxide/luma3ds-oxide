@@ -21,6 +21,16 @@ static LISTS: &[u8] = include_bytes!("xml/osdata.xml");
 /// Most processes that a list has.
 const PROCESSES: usize = 0x40;
 
+const PROCESSES_START: &[u8] = b"<osdata type=\"processes\">";
+const PROCESSES_END: &[u8] = b"</osdata>";
+/// Size of a process with the longest number and name.
+const PROCESS_SIZE: usize = 91;
+
+/// Enough for the longest lists. The original has more, but never uses it.
+pub(crate) const MEMORY_LIST_SIZE: usize = 0x480;
+pub(crate) const PROCESS_LIST_SIZE: usize =
+    PROCESSES_START.len() + PROCESSES * PROCESS_SIZE + PROCESSES_END.len();
+
 /// Sends the part of a description that starts at an offset and has a length.
 type Transfer<'s, P> = fn(&mut Session<'s, P>, (usize, usize)) -> Reply;
 
@@ -158,19 +168,45 @@ fn write_memory(out: &mut Text, regions: [MemoryUsage; 3]) {
 
 fn write_processes<P: Platform>(out: &mut Text, platform: &P) {
     // Without a header, because IDA does not accept one.
-    out.push(b"<osdata type=\"processes\">");
+    out.push(PROCESSES_START);
     let mut ids = [0; PROCESSES];
     let count = platform.processes(&mut ids).min(PROCESSES);
     for &id in &ids[..count] {
         let Ok(process) = platform.open_process(id) else {
             continue;
         };
-        out.format(format_args!(
-            "<item><column name=\"pid\">{}</column><column name=\"command\">",
-            to_client(id)
-        ));
-        out.push(until_zero(&platform.process_name(&process)));
-        out.push(b"</column></item>");
+        push_process(out, to_client(id), &platform.process_name(&process));
     }
-    out.push(b"</osdata>");
+    out.push(PROCESSES_END);
+}
+
+fn push_process(out: &mut Text, id: u32, name: &[u8; 8]) {
+    out.format(format_args!(
+        "<item><column name=\"pid\">{id}</column><column name=\"command\">"
+    ));
+    out.push(until_zero(name));
+    out.push(b"</column></item>");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longest_lists_fit() {
+        let mut list = Text::<[u8; MEMORY_LIST_SIZE]>::new();
+        for (used, size) in [(u32::MAX, u32::MAX), (u32::MAX, 1), (1 << 31, u32::MAX)] {
+            list.clear();
+            write_memory(&mut list, [MemoryUsage { used, size }; 3]);
+            assert!(list.as_bytes().ends_with(b"</item>\n</osdata>\n"));
+        }
+
+        let mut list = Text::<[u8; PROCESS_LIST_SIZE]>::new();
+        list.push(PROCESSES_START);
+        for _ in 0..PROCESSES {
+            push_process(&mut list, u32::MAX, b"12345678");
+        }
+        list.push(PROCESSES_END);
+        assert_eq!(list.as_bytes().len(), PROCESS_LIST_SIZE);
+    }
 }
