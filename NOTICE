@@ -1,0 +1,21 @@
+luma3ds-oxide is a Rust rewrite of Luma3DS.
+
+Upstream: https://github.com/LumaTeam/Luma3DS
+Based on commit: 78d2a27cc92220bde8365caa48e3291363f2e253
+Copyright (C) 2016-2025 Aurora Wright, TuxSH and contributors
+
+This is an altered version and not the original software. It is not made or
+supported by the authors of Luma3DS.
+
+Luma3DS is licensed under the GNU General Public License, version 3 or later,
+with these additional terms under section 7.b and 7.c, which apply here too:
+
+* Requiring preservation of specified reasonable legal notices or author
+  attributions in that material or in the Appropriate Legal Notices displayed
+  by works containing it.
+* Prohibiting misrepresentation of the origin of that material, or requiring
+  that modified versions of such material be marked in reasonable ways as
+  different from the original version.
+
+The system modules loader, pm, pxi and sm are under the MIT license, like
+upstream. Their folders hold their license and copyright lines.
