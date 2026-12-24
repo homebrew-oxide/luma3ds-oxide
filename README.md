@@ -29,6 +29,13 @@ cargo build-sysmodules --release  # Build the five system modules
 
 The first stage does not start a firmware yet. It turns the console off.
 
+Environment variables change what a build does:
+
+| Variable | Use it to |
+| --- | --- |
+| `HBLDR_DEFAULT_3DSX_TID` | Set the title that starts the homebrew launcher, as 16 hexadecimal digits |
+| `HBLDR_DEFAULT_3DSX_TITLE_NAME` | Set the name of that title in the Rosalina menu |
+
 `boot.firm` has no signature, and loaders for homebrew do not check it. `cargo pack` adds one if the [key file of firmtool](https://github.com/homebrew-oxide/firmtool-oxide#readme) exists.
 
 ## License

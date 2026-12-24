@@ -31,12 +31,23 @@ pub const FORMAT_VERSION_MINOR: u16 = 16;
 /// Title that DSi autoboot starts unless configured otherwise.
 #[doc(alias = "AUTOBOOT_DEFAULT_TWL_TID")]
 pub const DEFAULT_TWL_AUTOBOOT_TITLE: u64 = 0x0003_0004_4842_4C41;
-/// Title that Luma3DS replaces with the homebrew launcher unless configured otherwise.
+/// Title that Luma3DS replaces with the homebrew launcher unless configured otherwise. A build with
+/// the environment variable `HBLDR_DEFAULT_3DSX_TID` has another one.
 #[doc(alias = "HBLDR_DEFAULT_3DSX_TID")]
-pub const DEFAULT_HOMEBREW_TITLE: u64 = 0x0004_0000_0D92_1E00;
-/// What the menu calls [`DEFAULT_HOMEBREW_TITLE`].
+pub const DEFAULT_HOMEBREW_TITLE: u64 = match option_env!("HBLDR_DEFAULT_3DSX_TID") {
+    Some(digits) => match u64::from_str_radix(digits, 16) {
+        Ok(title) => title,
+        Err(_) => panic!("HBLDR_DEFAULT_3DSX_TID is not a hexadecimal number"),
+    },
+    None => 0x0004_0000_0D92_1E00,
+};
+/// What the menu calls [`DEFAULT_HOMEBREW_TITLE`], or the environment variable
+/// `HBLDR_DEFAULT_3DSX_TITLE_NAME` of the build.
 #[doc(alias = "HBLDR_DEFAULT_3DSX_TITLE_NAME")]
-pub const DEFAULT_HOMEBREW_TITLE_NAME: &str = "hblauncher_loader";
+pub const DEFAULT_HOMEBREW_TITLE_NAME: &str = match option_env!("HBLDR_DEFAULT_3DSX_TITLE_NAME") {
+    Some(name) => name,
+    None => "hblauncher_loader",
+};
 /// L, Down and Select.
 pub const DEFAULT_MENU_COMBO: u32 = 1 << 9 | 1 << 7 | 1 << 2;
 
