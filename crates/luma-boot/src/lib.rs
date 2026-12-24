@@ -7,5 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod arguments;
+mod choice;
 
 pub use arguments::{BootRomStatus, InvalidLoader, Launch, Loader};
+pub use choice::{Choice, Console, choose};
