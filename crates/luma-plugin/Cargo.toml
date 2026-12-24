@@ -8,6 +8,17 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bitflags.workspace = true
+bytemuck.workspace = true
+ctru-ipc.workspace = true
+ctru-services.workspace = true
+ctru-sys.workspace = true
+ctru-util.workspace = true
+luma-abi.workspace = true
+luma-menu.workspace = true
+luma-mmio.workspace = true
+luma-module.workspace = true
+luma-svc.workspace = true
 
 [lints]
 workspace = true

@@ -413,6 +413,19 @@ dependencies = [
 [[package]]
 name = "luma-plugin"
 version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "ctru-ipc",
+ "ctru-services",
+ "ctru-sys",
+ "ctru-util",
+ "luma-abi",
+ "luma-menu",
+ "luma-mmio",
+ "luma-module",
+ "luma-svc",
+]
 
 [[package]]
 name = "luma-pm"
@@ -460,6 +473,7 @@ dependencies = [
  "luma-gdb",
  "luma-menu",
  "luma-module",
+ "luma-plugin",
 ]
 
 [[package]]

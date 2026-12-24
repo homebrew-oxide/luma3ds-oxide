@@ -32,6 +32,7 @@ static SYSTEM: OnceLock<System> = OnceLock::new();
 
 /// Opens the services. Runs once, before any other thread starts.
 #[doc(alias = "initSystem")]
+#[inline(never)]
 pub fn start() -> &'static System {
     /// Requests of Rosalina go before those of programs.
     const FILE_PRIORITY: u32 = -16i32 as u32;

@@ -14,6 +14,7 @@ luma-cheats.workspace = true
 luma-gdb.workspace = true
 luma-menu.workspace = true
 luma-module.workspace = true
+luma-plugin.workspace = true
 
 [lints]
 workspace = true

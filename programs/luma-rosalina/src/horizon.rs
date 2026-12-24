@@ -19,6 +19,7 @@ static MENU: Menu = Menu {
         screenshot::ITEM,
         filters::ITEM,
         luma_cheats::menu::ITEM,
+        luma_plugin::ITEM,
         new_3ds::ITEM,
         Item::run("Process list", |overlay| {
             process_list::show(overlay, luma_gdb::running)
@@ -42,7 +43,7 @@ const DEBUG_APPLICATION: u32 = 0x1000;
 /// The process manager sends this before it ends the processes.
 const BEFORE_TERMINATION: u32 = 0x2000;
 
-const NOTIFICATIONS: [u32; 12] = [
+const NOTIFICATIONS: [u32; 13] = [
     TERMINATE,
     NotificationId::SLEEP_REQUESTED.0,
     NotificationId::SLEEP_DENIED.0,
@@ -55,6 +56,7 @@ const NOTIFICATIONS: [u32; 12] = [
     SHELL_CLOSED,
     DEBUG_APPLICATION,
     BEFORE_TERMINATION,
+    luma_plugin::EVENT,
 ];
 
 pub fn main() {
@@ -62,6 +64,7 @@ pub fn main() {
     luma_cheats::menu::seed(svc::system_tick());
     settings::load();
     filters::load();
+    luma_plugin::start();
 
     menu::start(Main {
         root: &MENU,
@@ -72,7 +75,7 @@ pub fn main() {
 
     require(services::serve(
         &system.srv,
-        &[],
+        &[luma_plugin::SERVICE],
         &NOTIFICATIONS,
         &mut [],
         &mut Rosalina,
@@ -85,7 +88,9 @@ pub fn main() {
 struct Rosalina;
 
 impl Handler for Rosalina {
-    fn request(&mut self, _: Message<'_>) {}
+    fn request(&mut self, message: Message<'_>) {
+        luma_plugin::handle_request(message.words);
+    }
 
     fn notification(&mut self, id: u32) {
         match id {
@@ -94,6 +99,7 @@ impl Handler for Rosalina {
             SHELL_OPENED | SHELL_CLOSED => {
                 let is_closed = id == SHELL_CLOSED;
                 sleep::set_closed(is_closed);
+                luma_plugin::notify_shell(is_closed);
                 if !is_closed {
                     settings::restore();
                 }
@@ -109,12 +115,15 @@ impl Handler for Rosalina {
                 new_3ds::stop();
                 system::terminate();
             }
+            luma_plugin::EVENT => luma_plugin::handle_event(),
             _ => handle_sleep(NotificationId(id)),
         }
     }
 }
 
 #[doc(alias = "handleSleepNotification")]
+// Its requests to services must not take stack from everything else that this thread does.
+#[inline(never)]
 fn handle_sleep(id: NotificationId) {
     let ptm = PtmSysm::open(&system::get().srv);
     match id {
